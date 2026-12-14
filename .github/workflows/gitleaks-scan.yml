@@ -1,0 +1,189 @@
+name: Gitleaks Scan
+
+on:
+  push:
+  pull_request:
+  # Full-history audits run manually or weekly at 03:23 UTC on Mondays.
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 * * 1'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gitleaks:
+    name: New Commit Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Install scan and report tooling
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git python3-venv
+          python3 -m venv "$RUNNER_TEMP/gitleaks-tools"
+          "$RUNNER_TEMP/gitleaks-tools/bin/pip" install sarif-tools==3.0.5
+
+          case "$(uname -m)" in
+            x86_64)
+              arch=x64
+              checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+              ;;
+            aarch64)
+              arch=arm64
+              checksum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+              ;;
+            *)
+              echo "::error::Unsupported Gitleaks architecture: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_${arch}.tar.gz" \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "$checksum  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          install -m 0755 "$RUNNER_TEMP/gitleaks" /usr/local/bin/gitleaks
+
+      - name: Workflow trigger checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # checkout fetches all branches and tags when fetch-depth is zero.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select commits to scan
+        id: commits
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          PUSH_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request)
+              base=$(git rev-parse --verify "${PR_BASE}^{commit}")
+              head=$(git rev-parse --verify "${PR_HEAD}^{commit}")
+              log_opts="--full-history --diff-merges=first-parent $base..$head"
+              ;;
+            push)
+              head=$(git rev-parse --verify "${HEAD_SHA}^{commit}")
+              if [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
+                default_tip=$(git rev-parse --verify "refs/remotes/origin/${DEFAULT_BRANCH}^{commit}")
+                if [ "$PUSH_REF" = "refs/heads/$DEFAULT_BRANCH" ] && [ "$default_tip" = "$head" ]; then
+                  # The initial default-branch push has no prior baseline.
+                  log_opts="--full-history --diff-merges=first-parent $head"
+                else
+                  base=$(git merge-base "$default_tip" "$head")
+                  log_opts="--full-history --diff-merges=first-parent $base..$head"
+                fi
+              else
+                if ! base=$(git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}"); then
+                  echo "::warning::Previous push tip $PUSH_BEFORE is unavailable; scanning from the default-branch merge base."
+                  default_tip=$(git rev-parse --verify "refs/remotes/origin/${DEFAULT_BRANCH}^{commit}")
+                  if ! base=$(git merge-base "$default_tip" "$head"); then
+                    echo "::error::Cannot establish a scan baseline for this push."
+                    exit 1
+                  fi
+                fi
+                log_opts="--full-history --diff-merges=first-parent $base..$head"
+              fi
+              ;;
+            schedule|workflow_dispatch)
+              log_opts="--all --full-history --diff-merges=first-parent"
+              ;;
+            *)
+              echo "::error::Unsupported event: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
+          echo "Scanning Git revisions: $log_opts"
+          echo "log_opts=$log_opts" >> "$GITHUB_OUTPUT"
+
+      - name: Run Gitleaks scan
+        id: gitleaks
+        env:
+          LOG_OPTS: ${{ steps.commits.outputs.log_opts }}
+        run: |
+          mkdir -p scan-reports
+          umask 077
+          set +e
+          gitleaks git --log-opts="$LOG_OPTS" --redact=100 --no-banner \
+            --exit-code 2 --report-format sarif \
+            --report-path "$RUNNER_TEMP/gitleaks-raw.sarif" . > /dev/null 2>&1
+          exit_code=$?
+          set -e
+          echo "Gitleaks exited with code $exit_code; scanner output is withheld to prevent disclosure."
+          echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+
+      - name: Sanitize SARIF report
+        id: sanitize
+        if: ${{ !cancelled() && steps.gitleaks.outputs.exit_code != '' }}
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/gitleaks-raw.sarif"' EXIT
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          raw = Path(os.environ["RUNNER_TEMP"]) / "gitleaks-raw.sarif"
+          report = json.loads(raw.read_text(encoding="utf-8"))
+          if report.get("version") != "2.1.0" or not isinstance(report.get("runs"), list):
+              raise ValueError("Invalid Gitleaks SARIF report")
+
+          def remove_snippets(value):
+              if isinstance(value, dict):
+                  return {
+                      key: remove_snippets(item)
+                      for key, item in value.items() if key != "snippet"
+                  }
+              if isinstance(value, list):
+                  return [remove_snippets(item) for item in value]
+              return value
+
+          Path("scan-reports/gitleaks.sarif").write_text(
+              json.dumps(remove_snippets(report), indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Generate HTML report
+        if: ${{ !cancelled() && steps.sanitize.outcome == 'success' }}
+        run: |
+          "$RUNNER_TEMP/gitleaks-tools/bin/sarif" html \
+            --output scan-reports/gitleaks.html scan-reports/gitleaks.sarif
+
+      - name: Upload reports
+        if: ${{ !cancelled() && steps.sanitize.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gitleaks-reports
+          path: |
+            scan-reports/gitleaks.sarif
+            scan-reports/gitleaks.html
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Fail on secrets or scan errors
+        if: ${{ !cancelled() && steps.gitleaks.outputs.exit_code != '' }}
+        env:
+          SCAN_EXIT_CODE: ${{ steps.gitleaks.outputs.exit_code }}
+        run: |
+          case "$SCAN_EXIT_CODE" in
+            0) echo "Gitleaks found no secrets." ;;
+            2)
+              echo "::error::Gitleaks detected secrets. See the redacted reports."
+              exit 1
+              ;;
+            *)
+              echo "::error::Gitleaks failed with exit code $SCAN_EXIT_CODE."
+              exit 1
+              ;;
+          esac

@@ -1,0 +1,106 @@
+name: Bandit Scan
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bandit:
+    name: Python Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Install scan and report tooling
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3-venv
+          python3 -m venv "$RUNNER_TEMP/bandit-tools"
+          "$RUNNER_TEMP/bandit-tools/bin/pip" install \
+            'bandit[sarif]==1.9.4' sarif-tools==3.0.5
+
+      - name: Workflow trigger checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Run Bandit scan
+        id: bandit
+        run: |
+          mkdir -p scan-reports
+          git ls-files -z -- '*.py' > "$RUNNER_TEMP/bandit-python-files"
+          mapfile -d '' -t python_files < "$RUNNER_TEMP/bandit-python-files"
+          if [ "${#python_files[@]}" -eq 0 ]; then
+            echo "::error::No tracked Python files found to scan."
+            exit 1
+          fi
+          set +e
+          "$RUNNER_TEMP/bandit-tools/bin/bandit" \
+            --severity-level all --confidence-level all \
+            --format sarif --output scan-reports/bandit.sarif \
+            "${python_files[@]}"
+          exit_code=$?
+          set -e
+          echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+
+      - name: Generate HTML report
+        if: ${{ !cancelled() && steps.bandit.outputs.exit_code != '' }}
+        run: |
+          "$RUNNER_TEMP/bandit-tools/bin/sarif" html \
+            --output scan-reports/bandit.html scan-reports/bandit.sarif
+
+      - name: Upload reports
+        if: ${{ !cancelled() && steps.bandit.outputs.exit_code != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bandit-reports
+          path: |
+            scan-reports/bandit.sarif
+            scan-reports/bandit.html
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Fail on findings or scan errors
+        if: ${{ !cancelled() && steps.bandit.outputs.exit_code != '' }}
+        env:
+          SCAN_EXIT_CODE: ${{ steps.bandit.outputs.exit_code }}
+        run: |
+          case "$SCAN_EXIT_CODE" in
+            0) echo "Bandit completed; checking report for scan errors." ;;
+            1)
+              echo "::error::Bandit detected findings. See the scan reports."
+              exit 1
+              ;;
+            *)
+              echo "::error::Bandit failed with exit code $SCAN_EXIT_CODE."
+              exit 1
+              ;;
+          esac
+          # Bandit can return zero when it skips files with parsing errors.
+          python3 - <<'PY'
+          import json
+          import sys
+
+          with open("scan-reports/bandit.sarif", encoding="utf-8") as report:
+              runs = json.load(report)["runs"]
+          failed = False
+          for run in runs:
+              if run["results"]:
+                  print("::error::Bandit report contains findings.")
+                  failed = True
+              for invocation in run["invocations"]:
+                  if not invocation["executionSuccessful"]:
+                      print("::error::Bandit scan did not complete successfully.")
+                      failed = True
+                  for key in ("toolConfigurationNotifications", "toolExecutionNotifications"):
+                      for notification in invocation.get(key, []):
+                          if notification.get("level") == "error":
+                              print("::error::Bandit reported scan errors or skipped files. See SARIF report.")
+                              failed = True
+          sys.exit(1 if failed else 0)
+          PY

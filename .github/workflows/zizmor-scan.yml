@@ -1,0 +1,106 @@
+name: zizmor Scan
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  zizmor:
+    name: GitHub Actions Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Install scan and report tooling
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3-venv
+          python3 -m venv "$RUNNER_TEMP/zizmor-tools"
+          "$RUNNER_TEMP/zizmor-tools/bin/pip" install \
+            zizmor==1.31.1 sarif-tools==3.0.5
+
+      - name: Workflow trigger checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor scan
+        id: zizmor
+        run: |
+          mkdir -p scan-reports
+          set +e
+          "$RUNNER_TEMP/zizmor-tools/bin/zizmor" --offline --format sarif . \
+            > scan-reports/zizmor.sarif
+          exit_code=$?
+          set -e
+          echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+
+      - name: Publish scan summary
+        if: ${{ !cancelled() && steps.zizmor.outputs.exit_code != '' }}
+        env:
+          SCAN_EXIT_CODE: ${{ steps.zizmor.outputs.exit_code }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## zizmor Scan\n\n")
+              exit_code = os.environ["SCAN_EXIT_CODE"]
+              if exit_code != "0":
+                  summary.write(f"**Scan failed** (exit code {exit_code}). Results may be incomplete.\n")
+                  raise SystemExit(1)
+              try:
+                  with open("scan-reports/zizmor.sarif", encoding="utf-8") as report:
+                      findings = sum(len(run["results"]) for run in json.load(report)["runs"])
+              except (OSError, ValueError, KeyError, TypeError):
+                  summary.write("**Scan failed:** SARIF report is missing or invalid.\n")
+                  raise
+              if findings:
+                  summary.write(f"**Findings detected: {findings}.**\n")
+              else:
+                  summary.write("**No findings detected.**\n")
+              summary.write("\nSee the `zizmor-reports` artifact for SARIF and HTML reports.\n")
+          PY
+
+      - name: Generate HTML report
+        if: ${{ !cancelled() && steps.zizmor.outputs.exit_code != '' }}
+        run: |
+          "$RUNNER_TEMP/zizmor-tools/bin/sarif" html \
+            --output scan-reports/zizmor.html scan-reports/zizmor.sarif
+
+      - name: Upload reports
+        if: ${{ !cancelled() && steps.zizmor.outputs.exit_code != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zizmor-reports
+          path: |
+            scan-reports/zizmor.sarif
+            scan-reports/zizmor.html
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Fail on findings or scan errors
+        if: ${{ !cancelled() && steps.zizmor.outputs.exit_code != '' }}
+        env:
+          SCAN_EXIT_CODE: ${{ steps.zizmor.outputs.exit_code }}
+        run: |
+          if [ "$SCAN_EXIT_CODE" != "0" ]; then
+            echo "::error::zizmor failed with exit code $SCAN_EXIT_CODE."
+            exit 1
+          fi
+          # SARIF mode returns zero even when zizmor finds issues.
+          python3 - <<'PY'
+          import json
+          import sys
+
+          with open("scan-reports/zizmor.sarif", encoding="utf-8") as report:
+              findings = sum(len(run["results"]) for run in json.load(report)["runs"])
+          print(f"zizmor findings: {findings}")
+          sys.exit(1 if findings else 0)
+          PY
