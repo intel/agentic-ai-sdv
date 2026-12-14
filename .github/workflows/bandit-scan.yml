@@ -18,8 +18,8 @@ jobs:
     steps:
       - name: Install scan and report tooling
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git python3-venv
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates git python3-venv
           python3 -m venv "$RUNNER_TEMP/bandit-tools"
           "$RUNNER_TEMP/bandit-tools/bin/pip" install \
             'bandit[sarif]==1.9.4' sarif-tools==3.0.5

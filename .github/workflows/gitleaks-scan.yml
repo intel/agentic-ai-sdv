@@ -24,8 +24,8 @@ jobs:
     steps:
       - name: Install scan and report tooling
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git python3-venv
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl git python3-venv
           python3 -m venv "$RUNNER_TEMP/gitleaks-tools"
           "$RUNNER_TEMP/gitleaks-tools/bin/pip" install sarif-tools==3.0.5
 
@@ -48,7 +48,7 @@ jobs:
             --output "$RUNNER_TEMP/gitleaks.tar.gz"
           echo "$checksum  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
-          install -m 0755 "$RUNNER_TEMP/gitleaks" /usr/local/bin/gitleaks
+          sudo install -m 0755 "$RUNNER_TEMP/gitleaks" /usr/local/bin/gitleaks
 
       - name: Workflow trigger checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
