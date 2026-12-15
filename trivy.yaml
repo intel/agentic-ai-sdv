@@ -1,0 +1,7 @@
+scan:
+  skip-dirs:
+    - ./build/
+    - ./.github/
+    - ./logs/
+    - ./03-benchmarking/fixtures/
+    - ./06-demo-retailer/frontend/src/assets/

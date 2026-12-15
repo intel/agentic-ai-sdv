@@ -1,0 +1,60 @@
+name: Trivy Scan
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  trivy:
+    name: Vulnerability & Secret Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup required tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+
+      # Checkout the branch of our repo that triggered this action
+      - name: Workflow trigger checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Trivy scan
+        id: trivy
+        run: |
+          mkdir -p scan-reports
+          set +e
+          trivy fs \
+            --scanners vuln,secret \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --format table \
+            --output scan-reports/trivy-report.txt \
+            .
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          set -e
+
+      - name: Publish report to job summary
+        run: |
+          {
+            echo "## Trivy Scan Report"
+            echo '```'
+            cat scan-reports/trivy-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Trivy report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trivy-report
+          path: scan-reports/trivy-report.txt
+
+      # Fail the job only after the report has been published/uploaded
+      - name: Fail on HIGH/CRITICAL findings
+        if: steps.trivy.outputs.exit_code != '0'
+        run: exit 1

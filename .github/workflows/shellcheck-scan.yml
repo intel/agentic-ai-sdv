@@ -1,0 +1,61 @@
+name: ShellCheck Scan
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: Shell Script Warning and Error Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+
+      - name: Workflow trigger checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Run ShellCheck scan
+        id: shellcheck
+        run: |
+          mkdir -p scan-reports
+          set +e
+          find . -name "*.sh" -print0 | xargs -0 -r shellcheck -S warning \
+            > scan-reports/shellcheck-report.txt 2>&1
+          exit_code=$?
+          set -e
+
+          if [ ! -s scan-reports/shellcheck-report.txt ]; then
+            echo "No warning- or error-severity ShellCheck findings." > scan-reports/shellcheck-report.txt
+          fi
+
+          echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+
+      - name: Publish report to job summary
+        run: |
+          {
+            echo "## ShellCheck Scan Report"
+            echo '```text'
+            if [ -s scan-reports/shellcheck-report.txt ]; then
+              cat scan-reports/shellcheck-report.txt
+            else
+              echo "No warning- or error-severity ShellCheck findings."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ShellCheck report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: shellcheck-report
+          path: scan-reports/shellcheck-report.txt
+
+      - name: Fail on warning- or error-severity findings
+        if: steps.shellcheck.outputs.exit_code != '0'
+        run: exit 1
