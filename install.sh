@@ -114,14 +114,14 @@ DEFAULT_MODEL="qwen3.6-35b-a3b"
 DEFAULT_MODEL_OVMS="qwen3.6-35b-a3b-int4"
 DEFAULT_MODEL_SGLANG="sglang-qwen3.5-4b"
 
-# Inference backend: vLLM (default) or OVMS (OpenVINO Model Server). Opt into
-# OVMS with `--backend ovms`/`--ovms` on setup, or INFER_BACKEND=ovms. OVMS
+# Inference backend: OVMS (default) or vLLM. Opt into vLLM with
+# `--backend vllm`/`--vllm` on setup, or INFER_BACKEND=vllm. OVMS
 # serves pre-converted INT4/INT8 IR on ports 8100+ with an OpenAI-compatible API
 # under /v3 (readiness on /v1/config), vs vLLM's 8000+ and /v1.
 INFER_BACKEND_FROM_ENV="${INFER_BACKEND:+1}"
-INFER_BACKEND="${INFER_BACKEND:-vllm}"
+INFER_BACKEND="${INFER_BACKEND:-ovms}"
 
-# SGLang is opt-in; GPU-based automatic selection remains vLLM/OVMS.
+# SGLang is opt-in. The default backend is OVMS; pass --vllm to use vLLM.
 validate_infer_backend() {
     case "$INFER_BACKEND" in
         vllm|ovms|sglang) return 0 ;;
@@ -129,35 +129,14 @@ validate_infer_backend() {
     esac
 }
 
-# host_has_discrete_gpu — 0 when any render node is not the Intel iGPU at PCI 00:02.0
-# (same heuristic as 02-local-inferencing/start.sh). 1 when only iGPU or no render nodes.
-host_has_discrete_gpu() {
-    local dev addr found=0
-    for dev in /sys/class/drm/renderD*/device; do
-        [[ -e "$dev" ]] || continue
-        found=1
-        addr="$(basename "$(readlink -f "$dev" 2>/dev/null || true)")"
-        case "$addr" in
-            *:00:02.0) ;;
-            *) return 0 ;;
-        esac
-    done
-    [[ "$found" -eq 1 ]] && return 1
-    return 1
-}
-
-# apply_infer_backend_auto — pick vLLM on dGPU, OVMS on iGPU-only / no discrete GPU.
-# Skipped when SETUP_BACKEND_EXPLICIT=1 or INFER_BACKEND_AUTO=0.
+# apply_infer_backend_auto — default to OVMS unless a backend was chosen
+# explicitly (--backend / --ovms / --vllm / --sglang, or INFER_BACKEND in the
+# environment). Skipped when INFER_BACKEND_AUTO=0; the fallback above is OVMS.
 apply_infer_backend_auto() {
     [[ "${SETUP_BACKEND_EXPLICIT:-0}" -eq 1 ]] && return 0
     [[ "${INFER_BACKEND_AUTO:-1}" == "0" ]] && return 0
-    if host_has_discrete_gpu; then
-        INFER_BACKEND=vllm
-        log_info "Auto-selected inference backend: vllm (discrete GPU detected)"
-    else
-        INFER_BACKEND=ovms
-        log_info "Auto-selected inference backend: ovms (no discrete GPU — iGPU-only or no render node yet)"
-    fi
+    INFER_BACKEND=ovms
+    log_info "Selected inference backend: ovms (default). Use --vllm to opt into vLLM."
 }
 
 _resolve_setup_model_default() {
@@ -290,9 +269,8 @@ USAGE
   install.sh --help
   install.sh <stage> --help
 
-  With no stage, runs the full bootstrap (idempotent). Inference backend is chosen
-  automatically: vLLM when a discrete GPU is present, OVMS on iGPU-only hosts —
-  override with --vllm or --ovms.
+  With no stage, runs the full bootstrap (idempotent). Inference backend
+  defaults to OVMS — override with --vllm or --sglang.
 
 GLOBAL FLAGS
   -h, --help          Show this help and exit
@@ -303,8 +281,8 @@ GLOBAL FLAGS
 
 COMMON
   install.sh              Full bootstrap: host (if needed) + agent + demo (idempotent)
-                          Backend auto-selected from GPU: dGPU → vLLM, else OVMS.
-                          Override with --ovms / --vllm / --sglang; pick --model NAME.
+                          Backend defaults to OVMS.
+                          Override with --vllm / --sglang / --ovms; pick --model NAME.
   install.sh doctor       Read-only prerequisite + Hermes pin check
   install.sh status       Aggregate read-only report: host + agent + demo
 
@@ -322,8 +300,8 @@ STAGES (noun then action)
     down            Stop the Hermes gateway (inference server left running)
 
   inference       (02-local-inferencing, alias: infer)
-    Add --ovms (or --backend ovms) before/after the action to target the OVMS
-    stack (deploy-ovms.sh) instead of vLLM (deploy.sh). Default is vLLM.
+    Default backend is OVMS (deploy-ovms.sh). Add --vllm (or --backend vllm)
+    before/after the action to target vLLM (deploy.sh) instead.
     Add --sglang to target Intel XPU SGLang (deploy-sglang.sh).
     pull [NAME...]  Download model weights (all configured if omitted)
     up NAME         Stop other models, start NAME (exclusive GPU use)
@@ -347,7 +325,7 @@ DEPRECATED (still work, emit a warning)
   infra <action>      Renamed to 'agent'
 
 EXAMPLES
-  install.sh                            # fresh machine → host + demo (auto vLLM/OVMS)
+  install.sh                            # fresh machine → host + demo (default OVMS)
   install.sh doctor
   install.sh host check
   sudo ./install.sh host setup
@@ -385,8 +363,8 @@ Actions:
   setup [OPTIONS] Point Hermes at the model, pull+start it, start gateway
                   Options:
                     --model NAME       Model from the backend's config file
-                                       (default: qwen3.6-35b-a3b for vLLM,
-                                        qwen3.6-35b-a3b-int4 for OVMS,
+                                       (default: qwen3.6-35b-a3b-int4 for OVMS,
+                                        qwen3.6-35b-a3b for vLLM,
                                         sglang-qwen3.5-4b for SGLang)
                     --backend vllm|ovms|sglang  Force inference backend
                     --ovms / --vllm / --sglang  Backend shortcuts
@@ -405,7 +383,7 @@ Usage: install.sh inference <action> [args]
 
 Stage: inference (02-local-inferencing — vLLM, OVMS or Intel XPU SGLang)
 
-Backend selection (default vLLM):
+Backend selection (default OVMS):
   --backend vllm|ovms|sglang  Target the selected backend's deploy script
   --ovms / --vllm / --sglang  Shortcuts; before or after the action
   (INFER_BACKEND=sglang env var also works)
@@ -468,7 +446,7 @@ Targets (mapped to the new verbs):
 Options (agent / demo / bootstrap):
   --model NAME         Model to pull and deploy, from the backend's config file
                        (SGLang default: sglang-qwen3.5-4b)
-  --backend vllm|ovms|sglang  Force backend (else auto: dGPU→vLLM, else→OVMS)
+  --backend vllm|ovms|sglang  Force backend (default: OVMS)
   --ovms / --vllm / --sglang  Backend shortcuts
   -n, --dry-run        Preview actions without executing
   -v, --verbose        Verbose logging output
@@ -1037,7 +1015,7 @@ demo (host GPU/podman setup when needed, then agent + demo compose stack).
 
 Options (same as demo setup):
   --model NAME         Model from the backend's deploy*.conf
-  --backend vllm|ovms|sglang  Force backend (default: dGPU→vLLM, else OVMS)
+  --backend vllm|ovms|sglang  Force backend (default: OVMS)
   --ovms / --vllm / --sglang  Backend shortcuts
   -n, --dry-run        Preview actions
   -v, --verbose        Verbose logging
@@ -1046,7 +1024,7 @@ Options (same as demo setup):
 Environment:
   INSTALL_SKIP_HOST=1          Skip automatic host setup (pre-provisioned images)
   INSTALL_SKIP_HOST_APT_SYNC=1 Skip apt PACKAGES sync when host is already prepared
-  INFER_BACKEND_AUTO=0         Disable GPU-based backend auto-selection (default vLLM)
+  INFER_BACKEND_AUTO=0         Skip applying the default backend (fallback is still OVMS)
   REBUILD_DEMO=Y               Force EdgeMart rebuild (also: cd 06-demo-retailer && ./deploy.sh up)
   INSTALL_DEMO_REBUILD=1       Alias for REBUILD_DEMO
   INSTALL_DEMO_PRUNE_DANGLING=0 Keep dangling demo images after a rebuild (default: prune)

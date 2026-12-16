@@ -3,7 +3,7 @@
 #
 # Combines two signals:
 #   1) Host discrete GPU count (M): render nodes NOT on the Intel iGPU PCI slot
-#      00:02.0 (same heuristic as start.sh / install.sh host_has_discrete_gpu).
+#      00:02.0 (same heuristic as start.sh _gpu_is_integrated).
 #   2) The container's own `llama-server --list-devices` output (authoritative
 #      Vulkan names: Vulkan0, Vulkan1, ...).
 #

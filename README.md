@@ -53,8 +53,8 @@ on-device agent answers questions and acts on simulated store data — a showcas
 makes possible, not something you need in order to run it.
 
 Inference backends include vLLM, **OVMS**, **llama.cpp Vulkan**, and
-**SGLang on Intel XPU**. Automatic selection remains vLLM on discrete GPUs and
-OVMS otherwise. SGLang is opt-in and uses the
+**SGLang on Intel XPU**. `install.sh` defaults to **OVMS**; pass `--vllm` to
+use vLLM. SGLang is opt-in and uses the
 [official upstream XPU container](https://docs.sglang.io/docs/hardware-platforms/xpu.md),
 not a community build.
 
@@ -121,7 +121,7 @@ chmod +x install.sh
 ./install.sh              # full bootstrap; prompts for sudo password only if host setup is needed
 ```
 
-`./install.sh` runs an **idempotent bootstrap**: installs the Intel GPU/Podman host stack when missing, then brings up inference, the Hermes gateway, and the demo UI. Running the script is treated as consent, so host setup proceeds automatically (after a warning) without an extra confirmation prompt. It **auto-selects vLLM on discrete GPU** systems and **OVMS on iGPU-only** hosts (override with `--vllm` or `--ovms`). Safe to re-run on an already-provisioned machine (already-prepared hosts usually skip host setup and may not ask for `sudo` at all).
+`./install.sh` runs an **idempotent bootstrap**: installs the Intel GPU/Podman host stack when missing, then brings up inference, the Hermes gateway, and the demo UI. Running the script is treated as consent, so host setup proceeds automatically (after a warning) without an extra confirmation prompt. It **defaults to OVMS** (override with `--vllm` or `--sglang`). Safe to re-run on an already-provisioned machine (already-prepared hosts usually skip host setup and may not ask for `sudo` at all).
 
 The demo is local-only: open `http://localhost:8088` on the demo host.
 Hermes, inference and published demo ports bind to `127.0.0.1`, not the LAN.
@@ -151,7 +151,7 @@ Demo without automatic host setup (machine already provisioned):
 ./install.sh demo setup --model qwen3.6-35b-a3b
 ```
 
-That path auto-selects vLLM or OVMS from your GPU (same as bootstrap without host setup).
+That path uses OVMS by default (same as bootstrap without host setup). Pass `--vllm` to use vLLM.
 
 Open the frontend URL printed at the end, switch to the **Agent Chat** tab, and try a prompt.
 
@@ -169,15 +169,15 @@ for example, exceeds a single low-VRAM GPU while quantizing to `sym_int4` at loa
 The OVMS stack sidesteps this by serving **pre-converted OpenVINO INT4/INT8 IR** (no
 online-quant memory spike), pulled straight from the Hugging Face `OpenVINO/` collection.
 
-The easiest way to force OVMS on a discrete-GPU machine is `--ovms` on setup.
-On **iGPU-only** hosts, `install.sh` selects OVMS automatically when you do not
-pass `--vllm` or `--backend`:
+`install.sh` uses OVMS unless you pass `--vllm` or `--backend vllm`. The default
+OVMS model is `qwen3.6-35b-a3b-int4`:
 
 ```bash
-./install.sh agent setup --ovms                       # force OVMS on any hardware
-./install.sh agent setup --ovms --model qwen3.6-35b-a3b-int4
-./install.sh demo setup --ovms                        # agent + EdgeMart on OVMS
+./install.sh agent setup                              # OVMS (default)
+./install.sh agent setup --model qwen3.6-35b-a3b-int4
+./install.sh demo setup                               # agent + EdgeMart on OVMS
 hermes config get model.base_url                       # -> http://localhost:8100/v3
+./install.sh agent setup --vllm                       # opt into vLLM (port 8000, /v1)
 ```
 
 Or drive `02-local-inferencing/` directly, with the same `pull` / `up` / `down` /
@@ -191,8 +191,8 @@ cd 02-local-inferencing
 ```
 
 OVMS serves on port **8100** and exposes chat under **`/v3`** (vs vLLM's `/v1`), with
-readiness on `/v1/config`. The `inference` stage also takes the flag
-(`./install.sh inference --ovms status`). See
+readiness on `/v1/config`. The `inference` stage uses OVMS by default
+(`./install.sh inference status`). See
 [02-local-inferencing/README.md](02-local-inferencing/README.md#openvino-model-server-ovms-alternative)
 for the full model registry, tuning, and API details.
 

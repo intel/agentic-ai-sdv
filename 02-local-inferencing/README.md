@@ -863,11 +863,11 @@ and loads **pre-converted OpenVINO IR** (INT4/INT8) pulled straight from the
 Hugging Face [OpenVINO/ collection](https://huggingface.co/collections/OpenVINO/llm)
 — there is no local conversion and no online-quant memory spike.
 
-> **Drive it from the top-level orchestrator.** `install.sh` is backend-aware:
-> `./install.sh agent setup --ovms` (or `--backend ovms`) runs the whole
-> deploy → readiness → Hermes-wiring flow against OVMS instead of vLLM, and
-> `./install.sh inference --ovms <pull|up|down|status|logs>` targets this stack.
-> vLLM is the default on discrete GPUs; OVMS is auto-selected on iGPU-only hosts.
+> **Drive it from the top-level orchestrator.** `install.sh` defaults to OVMS:
+> `./install.sh agent setup` runs the whole deploy → readiness → Hermes-wiring
+> flow against this stack, and `./install.sh inference <pull|up|down|status|logs>`
+> targets it too. Pass `--vllm` (or `--backend vllm`) to use vLLM instead.
+> `--ovms` still selects this stack explicitly.
 
 This is a **separate, parallel stack** that mirrors the vLLM scripts one-for-one,
 so the command surface is identical:
