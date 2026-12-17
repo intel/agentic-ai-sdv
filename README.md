@@ -51,37 +51,34 @@ iGPU) may boot but is **unvalidated**; `--vllm` / `--sglang` are alternative bac
 Run everything as your **normal user**; the installer asks for `sudo` only when it needs to
 install system packages.
 
-> [!IMPORTANT]
-> **Create two secret files first.** `agent setup` registers the agent's MCP tools and starts
-> the Hermes gateway, and that step requires two secrets that the installer never generates — you
-> invent them. Create both before running `./install.sh agent setup` (any values on a test box):
->
-> ```bash
-> # 1) Hermes gateway API key — the gateway's own auth token
-> mkdir -p ~/.hermes
-> echo 'API_SERVER_KEY=local-dev-key' >> ~/.hermes/.env
->
-> # 2) EdgeMart Postgres password (for DB user `demo`)
-> echo 'DB_PASSWORD=local-dev-db' > 06-demo-retailer/.env
-> ```
->
-> `DB_PASSWORD` is needed even if you only want to chat with Hermes (MCP registration is bundled
-> into `agent setup`); the Postgres it protects only runs once you start the EdgeMart demo. Setup
-> fails explicitly if either is missing — it never seeds or hard-codes credentials.
-
 ```bash
 git clone <this-repo-url>
 cd intel-agentic-ai-harness
 chmod +x install.sh
 
 ./install.sh doctor        # read-only: docker/podman, GPU, Hermes pin
-./install.sh host setup    # one-time host prep (Intel GPU stack + podman); prompts for sudo
+./install.sh host setup    # one-time host prep (Intel GPU stack + podman) + installs Hermes; prompts for sudo
 # A reboot is recommended after the first GPU driver install, then:
 ./install.sh agent setup   # pull + serve the default model, wire Hermes to it
 hermes                     # start chatting against your local model
 ```
 
-That's it — `hermes` now runs against a model on your own GPU.
+That's it — `hermes` now runs against a model on your own GPU. (Running bare `./install.sh` with
+no arguments does host + agent + the EdgeMart demo in one pass.)
+
+> [!NOTE]
+> **Two secrets are auto-generated on first setup.** Starting the Hermes gateway needs a gateway
+> API key (`API_SERVER_KEY` in `~/.hermes/.env`), and the bundled MCP registration needs a Postgres
+> password (`DB_PASSWORD` in `06-demo-retailer/.env`). On this isolated test host the installer
+> **generates random values for whichever is missing** and stores them (plaintext, loopback-only),
+> so `./install.sh` just works. **Want to control them?** Set your own *before* setup — existing
+> values are always preserved:
+>
+> ```bash
+> grep -q '^API_SERVER_KEY=' ~/.hermes/.env 2>/dev/null \
+>   || echo 'API_SERVER_KEY=my-own-key' >> ~/.hermes/.env   # Hermes gateway key
+> echo 'DB_PASSWORD=my-own-db-pw' > 06-demo-retailer/.env    # EdgeMart Postgres (user `demo`)
+> ```
 
 **What `agent setup` produced:**
 
@@ -111,9 +108,9 @@ instead, run `./install.sh` with no arguments.
   [Hardware requirements](#hardware-requirements) for the RAM/model tiers
 - A normal user with `sudo` access for the one-time `host setup` (the script invokes `sudo`
   itself when it installs packages)
-- Two operator-supplied secrets you create yourself before `agent setup` —
-  `API_SERVER_KEY` in `~/.hermes/.env` and `DB_PASSWORD` in `06-demo-retailer/.env` (see the
-  note at the top of [Quick start](#quick-start)); the installer never generates them
+- No manual secrets needed to start — the installer auto-generates a Hermes `API_SERVER_KEY`
+  and an EdgeMart `DB_PASSWORD` on first setup if you haven't set your own (see the note under
+  [Quick start](#quick-start) to override them)
 - Docker or Podman (installed for you by `host setup` if missing)
 - `export HF_TOKEN=hf_...` before the first model pull **only for gated models** (e.g.
   `google/gemma-*`); the default model needs no token

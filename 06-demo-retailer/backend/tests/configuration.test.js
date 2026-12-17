@@ -40,20 +40,24 @@ function runSetup(t, {
   return { root, hermesEnv, result };
 }
 
-test('setup requires a database password and does not create credentials', (t) => {
+test('setup generates both credentials when none are supplied (test-host autogen)', (t) => {
   const { root, hermesEnv, result } = runSetup(t);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /DB_PASSWORD is required/);
-  assert.equal(fs.existsSync(hermesEnv), false);
-  assert.equal(fs.existsSync(path.join(root, '.env')), false);
+  assert.equal(result.status, 0, result.stderr);
+  // A random Hermes key and DB password are written to the respective files.
+  assert.match(fs.readFileSync(hermesEnv, 'utf8'), /^API_SERVER_KEY=.+$/m);
+  const env = fs.readFileSync(path.join(root, '.env'), 'utf8');
+  assert.match(env, /^DB_PASSWORD=.+$/m);
+  // The generated values flow through to the demo env (key synced as HERMES_API_KEY).
+  assert.match(env, /^HERMES_API_KEY=.+$/m);
 });
 
-test('setup requires an existing, nonempty operator-provided Hermes key', (t) => {
+test('setup generates a Hermes key when none is provided, and is idempotent', (t) => {
   for (const key of [undefined, '']) {
-    const { result, root } = runSetup(t, { database: 'test-database-value', key });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /API_SERVER_KEY is required/);
-    assert.equal(fs.existsSync(path.join(root, '.env')), false);
+    const { result, root, hermesEnv } = runSetup(t, { database: 'test-database-value', key });
+    assert.equal(result.status, 0, result.stderr);
+    const generated = fs.readFileSync(hermesEnv, 'utf8').match(/^API_SERVER_KEY=(.+)$/m);
+    assert.ok(generated && generated[1].length > 0);
+    assert.match(fs.readFileSync(path.join(root, '.env'), 'utf8'), /^DB_PASSWORD=test-database-value$/m);
   }
 });
 

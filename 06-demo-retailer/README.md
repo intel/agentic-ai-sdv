@@ -551,8 +551,10 @@ CAFE_TABLE_COUNT=15
 HERMES_API_KEY=<YOUR_HERMES_API_KEY>
 ```
 
-The PostgreSQL username is `demo`; `DB_PASSWORD` has no default and must be
-provided by the operator. Choose a unique, strong password. Compose and the
+The PostgreSQL username is `demo`. When you bring the stack up directly with
+Compose, `DB_PASSWORD` has no default and you must provide one; via
+`deploy.sh`/`install.sh` a random one is generated if you have not set your own.
+Choose a unique, strong password if you set it yourself. Compose and the
 installer store it as unencrypted text in `06-demo-retailer/.env` and pass it
 to the containers as an environment variable. The file is Git-ignored, but
 protect it from other users on the host (for example, `chmod 600 .env`) and
@@ -592,9 +594,12 @@ host/agent (Hermes model + inference) orchestration and then delegates to
 `./deploy.sh up` via `as_real_user`, so both entry points share one implementation.
 Standalone `./deploy.sh up`/`mcp` assume Hermes is already installed.
 
-Before setup, supply `API_SERVER_KEY` in `~/.hermes/.env` and `DB_PASSWORD` in
-`06-demo-retailer/.env` (or export `DB_PASSWORD`). Deployment fails explicitly
-if either is missing; it never generates or seeds credentials.
+On this isolated test host, `deploy.sh`/`install.sh` **auto-generate** a random
+`API_SERVER_KEY` (in `~/.hermes/.env`) and `DB_PASSWORD` (in `06-demo-retailer/.env`)
+for whichever is missing, so unattended setup works out of the box. To use your own,
+supply `API_SERVER_KEY` in `~/.hermes/.env` and `DB_PASSWORD` in `06-demo-retailer/.env`
+(or export `DB_PASSWORD`) **before** setup — existing values are always preserved. The
+generated secrets are stored as plaintext for a loopback-only demo, not a production secret store.
 
 This demo does not provide production-grade security. In addition to storing
 the database password in plaintext in `.env`, its Mosquitto broker allows

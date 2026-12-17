@@ -31,6 +31,20 @@ if ! declare -F log_info >/dev/null 2>&1; then
     log_error() { printf 'ERROR: %s\n' "$*" >&2; }
 fi
 
+# Generate a random secret for unattended setup on the mandated isolated test
+# host (see the top-level README security note). Hex output is safe in .env
+# values and URLs. Prefers openssl, falls back to /dev/urandom. The argument is
+# the number of random bytes (hex string is twice as long).
+_gen_secret() {
+    local bytes="${1:-24}"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex "$bytes"
+    else
+        LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c "$((bytes * 2))" || true
+        echo
+    fi
+}
+
 stack_root() {
     cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd
 }
@@ -145,19 +159,24 @@ _set_hermes_env_var() {  # <key> <value>
 
 ensure_hermes_env() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then
-        log_info "[dry-run] would require an operator-provided API_SERVER_KEY and configure the API server in $HERMES_ENV"
+        log_info "[dry-run] would ensure an API_SERVER_KEY (generating one if absent) and configure the API server in $HERMES_ENV"
         return 0
     fi
+    HERMES_ENV_CHANGED=0
+    mkdir -p "$(dirname "$HERMES_ENV")"
     local key
     key=""
     if [[ -f "$HERMES_ENV" ]]; then
         key="$(sed -n 's/^API_SERVER_KEY=//p' "$HERMES_ENV" | head -n1)"
     fi
     if [[ -z "$key" ]]; then
-        log_error "API_SERVER_KEY is required in $HERMES_ENV; supply your own Hermes key before setup."
-        return 1
+        # Operator supplied no key — generate a random one for this isolated test
+        # host so unattended `./install.sh` works out of the box. Pre-set your own
+        # API_SERVER_KEY in $HERMES_ENV before setup to override.
+        key="$(_gen_secret 24)"
+        _set_hermes_env_var API_SERVER_KEY "$key"
+        log_warn "No API_SERVER_KEY found — generated a random Hermes gateway key into $HERMES_ENV (plaintext, loopback-only test host)."
     fi
-    HERMES_ENV_CHANGED=0
     _set_hermes_env_var API_SERVER_ENABLED true
     _set_hermes_env_var API_SERVER_HOST 127.0.0.1
     _set_hermes_env_var API_SERVER_PORT "$GATEWAY_PORT"
@@ -193,8 +212,11 @@ ensure_demo_env() {
         db_password="$(grep '^DB_PASSWORD' "$env_file" | head -n1 | cut -d= -f2-)"
     fi
     if [[ -z "$db_password" ]]; then
-        log_error "DB_PASSWORD is required; add it to $env_file or export it before setup."
-        return 1
+        # No operator-supplied password — generate a random one for this isolated
+        # test host so unattended `./install.sh` works out of the box. Pre-set
+        # DB_PASSWORD in $env_file or the environment before setup to override.
+        db_password="$(_gen_secret 18)"
+        log_warn "No DB_PASSWORD found — generated a random Postgres password into $env_file (plaintext, loopback-only test host)."
     fi
     ensure_hermes_env || return 1
     if [[ ! -f "$env_file" ]]; then
