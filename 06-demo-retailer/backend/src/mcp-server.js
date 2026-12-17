@@ -347,7 +347,7 @@ async function handleTool(name, args) {
           COUNT(*) as transactions,
           COALESCE(SUM(total), 0) as revenue
         FROM transactions
-        WHERE created_at::date >= CURRENT_DATE - $1
+        WHERE created_at::date >= CURRENT_DATE - $1::int
         GROUP BY DATE(created_at)
         ORDER BY date DESC`,
         [days]
