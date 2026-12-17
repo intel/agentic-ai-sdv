@@ -6,12 +6,22 @@
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# Backend: 'vulkan' (default) or 'openvino'. Selects the GGML acceleration path
-# and the matching pinned llama.cpp server image (both built from llama.cpp b11960
-# / v0.8.0; the openvino image bundles OpenVINO 2026.4.1):
+# Backend: 'vulkan' or 'openvino'. Selects the GGML acceleration path and the
+# matching pinned llama.cpp server image (both built from llama.cpp b11960 /
+# v0.8.0; the openvino image bundles OpenVINO 2026.4.1):
 #   vulkan   → ghcr.io/ggml-org/llama.cpp:server-vulkan-b11960   (Vulkan device detection)
 #   openvino → ghcr.io/ggml-org/llama.cpp:server-openvino-b11960 (OpenVINO backend; no Vulkan)
-LLAMACPP_BACKEND="${LLAMACPP_BACKEND:-vulkan}"
+# Default: vulkan on bare metal; openvino on WSL — WSL containers typically see
+# "Available devices: (none)" for Vulkan even with /dev/dxg, while the OpenVINO
+# backend works with the same dxg + /usr/lib/wsl recipe as OVMS. Override with
+# LLAMACPP_BACKEND=vulkan (or openvino) explicitly.
+if [ -z "${LLAMACPP_BACKEND:-}" ]; then
+  if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+    LLAMACPP_BACKEND=openvino
+  else
+    LLAMACPP_BACKEND=vulkan
+  fi
+fi
 case "$LLAMACPP_BACKEND" in
   vulkan)   _default_image="ghcr.io/ggml-org/llama.cpp:server-vulkan-b11960" ;;
   openvino) _default_image="ghcr.io/ggml-org/llama.cpp:server-openvino-b11960" ;;
@@ -243,8 +253,13 @@ elif [ "$LLAMACPP_GPU_AUTO" = "1" ] && [ "$LLAMACPP_SKIP_GPU_DETECT" != "1" ]; t
     RESOLVED_DEVICES="$(sed -n 's/^LLAMACPP_RESOLVED_DEVICES=//p' <<<"$_detect_out")"
     RESOLVED_COUNT="$(sed -n 's/^LLAMACPP_RESOLVED_COUNT=//p' <<<"$_detect_out")"
   else
-    echo "ERROR: GPU auto-detection failed. Pin devices with LLAMACPP_DEVICES=Vulkan0[,Vulkan1]"
-    echo "       or disable detection with LLAMACPP_GPU_AUTO=0."
+    echo "ERROR: GPU auto-detection failed (Vulkan saw no devices)."
+    echo "  Pin devices:  LLAMACPP_DEVICES=Vulkan0"
+    echo "  Or skip:      LLAMACPP_GPU_AUTO=0"
+    if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+      echo "  On WSL, prefer the OpenVINO backend instead of Vulkan:"
+      echo "    LLAMACPP_BACKEND=openvino ./deploy-llamacpp.sh up <name>"
+    fi
     exit 1
   fi
 else
