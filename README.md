@@ -56,15 +56,28 @@ git clone <this-repo-url>
 cd intel-agentic-ai-harness
 chmod +x install.sh
 
-./install.sh doctor        # read-only: docker/podman, GPU, Hermes pin
-./install.sh host setup    # one-time host prep (Intel GPU stack + podman) + installs Hermes; prompts for sudo
-# A reboot is recommended after the first GPU driver install, then:
-./install.sh agent setup   # pull + serve the default model, wire Hermes to it
+./install.sh               # one command: host prep + local model + Hermes (+ EdgeMart demo)
 hermes                     # start chatting against your local model
 ```
 
-That's it — `hermes` now runs against a model on your own GPU. (Running bare `./install.sh` with
-no arguments does host + agent + the EdgeMart demo in one pass.)
+That's it — one command takes a bare Intel box all the way to a model on your own GPU with Hermes
+on top. It prompts for `sudo` during host prep, and **after the first GPU driver install it asks
+you to reboot and re-run `./install.sh`** (idempotent — it picks up where it left off). On a host
+whose GPU stack is already prepared, the single run goes straight through.
+
+<details>
+<summary>Prefer to run it stage by stage (or skip the EdgeMart demo)?</summary>
+
+```bash
+./install.sh doctor        # read-only: docker/podman, GPU, Hermes pin
+./install.sh host setup    # one-time host prep (Intel GPU stack + podman) + installs Hermes; prompts for sudo
+# reboot recommended after the first GPU driver install, then:
+./install.sh agent setup   # pull + serve the default model + wire up Hermes — no EdgeMart demo
+```
+
+`agent setup` is the model-plus-Hermes core on its own; bare `./install.sh` just layers the
+EdgeMart demo on top of it.
+</details>
 
 > [!NOTE]
 > **Two secrets are auto-generated on first setup.** Starting the Hermes gateway needs a gateway
@@ -80,7 +93,7 @@ no arguments does host + agent + the EdgeMart demo in one pass.)
 > echo 'DB_PASSWORD=my-own-db-pw' > 06-demo-retailer/.env    # EdgeMart Postgres (user `demo`)
 > ```
 
-**What `agent setup` produced:**
+**What you get:**
 
 - The default model (`qwen3.5-4b-int4`) served via **OVMS** on port **8102** (OpenAI API
   under `/v3`). It's the smallest model that still clears Hermes' 64K-context requirement, so the
