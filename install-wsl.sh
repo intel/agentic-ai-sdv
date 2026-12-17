@@ -7,12 +7,16 @@
 # install-wsl.sh — one-shot bootstrap for running this stack under WSL2 (Windows).
 #
 # WSL differs from a bare-metal Intel host in two ways, both handled here:
-#   1. No host install. WSL uses Microsoft's kernel and the *Windows* Intel GPU
-#      driver, so the bare-metal GPU stack in 01-host-installer does not apply
-#      (and must not be installed). We force INSTALL_SKIP_HOST=1.
-#   2. A container engine is needed. We install rootless podman (+ the
-#      podman-docker shim so the `docker` CLI the stack calls resolves to podman)
-#      if no engine is present.
+#   1. No GPU host install. WSL uses Microsoft's kernel and the *Windows* Intel
+#      GPU driver, so the bare-metal GPU/kernel/bootloader stack in
+#      01-host-installer does not apply (and must not be installed). We force
+#      INSTALL_SKIP_HOST=1.
+#   2. Userspace deps still needed. INSTALL_SKIP_HOST=1 also skips the apt
+#      PACKAGES sync, but the agent/demo stages still need podman, podman-docker,
+#      podman-compose, yq, jq, tmux, slirp4netns, ... We install exactly those via
+#      the installer's AGENT_INSTALL_APT_ONLY=1 mode, which runs only
+#      `apt-get install PACKAGES` (no GPU/kernel/bootloader steps) — WSL-safe and
+#      keeps the dependency list in one place instead of duplicating it here.
 #
 # GPU passthrough itself is automatic: start-ovms.sh detects WSL and maps
 # /dev/dxg + the Windows driver runtime (/usr/lib/wsl) into the container.
@@ -41,14 +45,20 @@ if ! grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
     sleep 3
 fi
 
-# --- Container engine: install podman (+docker shim) only if missing --------
-if command -v docker >/dev/null 2>&1; then
-    log "Container engine already present: $(command -v docker)"
-elif command -v podman >/dev/null 2>&1; then
-    warn "podman is present but the 'docker' CLI is not — installing podman-docker shim"
-    sudo apt-get update && sudo apt-get install -y podman-docker
+# --- Userspace deps: apt-only sync (no GPU/kernel steps) --------------------
+# Installs the PACKAGES the agent/demo stages need (podman, podman-docker,
+# podman-compose, yq, jq, tmux, ...). The AGENT_INSTALL_APT_ONLY=1 branch of the
+# host installer is explicitly limited to `apt-get install PACKAGES` + a couple
+# of apparmor tweaks; it does none of the Intel GPU / kernel / bootloader work,
+# so it is safe on WSL. Skip with WSL_SKIP_APT=1 if you've installed deps yourself.
+OMIX="$SCRIPT_DIR/01-host-installer/agent-install-omix.sh"
+if [ "${WSL_SKIP_APT:-0}" = "1" ]; then
+    warn "WSL_SKIP_APT=1 — skipping userspace dependency install"
+elif [ -f "$OMIX" ]; then
+    log "Installing userspace dependencies (apt-only, no GPU/kernel steps)"
+    sudo env AGENT_INSTALL_APT_ONLY=1 bash "$OMIX"
 else
-    log "No container engine found — installing podman + podman-docker"
+    warn "Could not find $OMIX — falling back to a minimal engine install"
     sudo apt-get update && sudo apt-get install -y podman podman-docker
 fi
 
