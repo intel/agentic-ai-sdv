@@ -112,6 +112,10 @@ trap restore_repo_ownership EXIT
 #   SGLang: 02-local-inferencing/deploy-sglang.conf
 DEFAULT_MODEL="qwen3.6-35b-a3b"
 DEFAULT_MODEL_OVMS="qwen3.5-4b-int4"
+# WSL-only OVMS default: text-only Qwen3-8B. The multimodal qwen3.5-4b-int4 VLM
+# segfaults on the WSL iGPU under Hermes' tool+context load. Bare metal keeps
+# DEFAULT_MODEL_OVMS (needed for EdgeMart table vision). Gated by /proc osrelease.
+DEFAULT_MODEL_OVMS_WSL="qwen3-8b-int4"
 DEFAULT_MODEL_SGLANG="sglang-qwen3.5-4b"
 
 # Inference backend: OVMS (default) or vLLM. Opt into vLLM with
@@ -143,7 +147,15 @@ _resolve_setup_model_default() {
     local model_explicit="${1:-0}"
     [[ "$model_explicit" -eq 1 ]] && return 0
     case "$INFER_BACKEND" in
-        ovms) SETUP_MODEL="$DEFAULT_MODEL_OVMS" ;;
+        ovms)
+            # WSL: prefer the text-only model (multimodal VLM segfaults on WSL GPU).
+            # Bare metal: keep the VLM default. Detection is false on non-WSL kernels.
+            if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+                SETUP_MODEL="$DEFAULT_MODEL_OVMS_WSL"
+            else
+                SETUP_MODEL="$DEFAULT_MODEL_OVMS"
+            fi
+            ;;
         sglang) SETUP_MODEL="$DEFAULT_MODEL_SGLANG" ;;
         *) SETUP_MODEL="$DEFAULT_MODEL" ;;
     esac
@@ -364,6 +376,7 @@ Actions:
                   Options:
                     --model NAME       Model from the backend's config file
                                        (default: qwen3.5-4b-int4 for OVMS,
+                                        qwen3-8b-int4 under WSL;
                                         qwen3.6-35b-a3b for vLLM,
                                         sglang-qwen3.5-4b for SGLang)
                     --backend vllm|ovms|sglang  Force inference backend
@@ -787,14 +800,21 @@ hermes_model_ok() {
 # switching dynamic end-to-end.
 configure_hermes_model() {
     local model="$1" port="$2" base_path="${3:-v1}" base_url
+    local hermes_extra=()
     # 127.0.0.1 (not localhost) — avoids the IPv6/::1 resolution trap; see hermes_model_ok.
     base_url="http://127.0.0.1:${port}/${base_path}"
+    # WSL text-only default (Qwen3-8B) is 40K native; Hermes' installer default is
+    # 65536. Cap context_length so long chats can't overrun the model window.
+    # Bare metal keeps the 64K Hermes default (false on non-WSL kernels).
+    if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+        hermes_extra=(--context-length 40960)
+    fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
-        host_hermes --run-installer --model "$model" --base-url "$base_url"
+        host_hermes --run-installer --model "$model" --base-url "$base_url" "${hermes_extra[@]}"
         return 0
     fi
     if ! command -v hermes >/dev/null 2>&1 || ! hermes_model_ok "$model" "$port" "$base_path"; then
-        host_hermes --run-installer --model "$model" --base-url "$base_url" || true
+        host_hermes --run-installer --model "$model" --base-url "$base_url" "${hermes_extra[@]}" || true
         # Config changed — signal the gateway to restart so it picks up the new
         # model endpoint.
         MCP_SERVERS_CHANGED=1

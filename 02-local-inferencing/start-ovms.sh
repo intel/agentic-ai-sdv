@@ -226,12 +226,22 @@ GEN_ARGS=()
 [ -n "$OVMS_MAX_NUM_SEQS" ]         && GEN_ARGS+=(--max_num_seqs "$OVMS_MAX_NUM_SEQS")
 [ -n "$OVMS_CACHE_SIZE" ]           && GEN_ARGS+=(--cache_size "$OVMS_CACHE_SIZE")
 
+# Restart policy: bare metal keeps unless-stopped. Under WSL, a segfaulting
+# model (e.g. multimodal VLM under Hermes load) previously crash-looped and
+# each WSL process dump was 3–4 GB — 8 restarts filled ~28 GB. Cap restarts on
+# WSL so one bad model can't balloon the disk. Detection is false on bare metal.
+OVMS_RESTART_POLICY="unless-stopped"
+if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+  OVMS_RESTART_POLICY="on-failure:2"
+  echo "    WSL detected: using --restart $OVMS_RESTART_POLICY (caps crash-loop dumps)"
+fi
+
 # Serve directly from the model repo with --source_model + --task (the proven
 # single-command form): OVMS builds the pipeline graph in memory and serves it.
 # Mount :rw because OVMS may (re)write graph.pbtxt in the model dir at startup.
 echo "==> Running docker command (expanded):"
 set -x
-docker run -d --name "$CONTAINER_NAME" --restart unless-stopped \
+docker run -d --name "$CONTAINER_NAME" --restart "$OVMS_RESTART_POLICY" \
   --pull=never \
   "${DOCKER_NETWORK_OPTS[@]}" \
   --user "$OVMS_RUN_USER" \
