@@ -51,6 +51,24 @@ iGPU) may boot but is **unvalidated**; `--vllm` / `--sglang` are alternative bac
 Run everything as your **normal user**; the installer asks for `sudo` only when it needs to
 install system packages.
 
+> [!IMPORTANT]
+> **Create two secret files first.** `agent setup` registers the agent's MCP tools and starts
+> the Hermes gateway, and that step requires two secrets that the installer never generates — you
+> invent them. Create both before running `./install.sh agent setup` (any values on a test box):
+>
+> ```bash
+> # 1) Hermes gateway API key — the gateway's own auth token
+> mkdir -p ~/.hermes
+> echo 'API_SERVER_KEY=local-dev-key' >> ~/.hermes/.env
+>
+> # 2) EdgeMart Postgres password (for DB user `demo`)
+> echo 'DB_PASSWORD=local-dev-db' > 06-demo-retailer/.env
+> ```
+>
+> `DB_PASSWORD` is needed even if you only want to chat with Hermes (MCP registration is bundled
+> into `agent setup`); the Postgres it protects only runs once you start the EdgeMart demo. Setup
+> fails explicitly if either is missing — it never seeds or hard-codes credentials.
+
 ```bash
 git clone <this-repo-url>
 cd intel-agentic-ai-harness
@@ -93,6 +111,9 @@ instead, run `./install.sh` with no arguments.
   [Hardware requirements](#hardware-requirements) for the RAM/model tiers
 - A normal user with `sudo` access for the one-time `host setup` (the script invokes `sudo`
   itself when it installs packages)
+- Two operator-supplied secrets you create yourself before `agent setup` —
+  `API_SERVER_KEY` in `~/.hermes/.env` and `DB_PASSWORD` in `06-demo-retailer/.env` (see the
+  note at the top of [Quick start](#quick-start)); the installer never generates them
 - Docker or Podman (installed for you by `host setup` if missing)
 - `export HF_TOKEN=hf_...` before the first model pull **only for gated models** (e.g.
   `google/gemma-*`); the default model needs no token
@@ -164,6 +185,46 @@ Each directory has its own README with full detail.
 
 Run `./install.sh --help` or `./install.sh <stage> --help` (e.g. `./install.sh agent --help`) for
 the full command reference.
+
+## Resetting and uninstalling
+
+`uninstall.sh` tears the stack back down so you can retest from a clean slate. By default it wipes
+the **app layer** (EdgeMart + inference containers, images, volumes, Hermes at `~/.hermes` and the
+`hermes` binary, model caches under `~/models`, and `06-demo-retailer/.env` + `logs/`) while
+leaving the host GPU/Podman layer in place.
+
+```bash
+./uninstall.sh --dry-run     # preview exactly what would be removed (changes nothing)
+./uninstall.sh               # app-layer wipe (one confirmation prompt)
+./uninstall.sh --yes         # app-layer wipe, no prompt
+```
+
+Flags: `--keep-models` (keep `~/models` caches to avoid re-downloading), `--keep-images` (keep
+container images), `--host` (also reset the Intel GPU/Podman host layer via
+[`01-host-installer/host-reset-installed.sh`](01-host-installer/host-reset-installed.sh)),
+`-y/--yes`, `-n/--dry-run`.
+
+### Full wipe and clean reinstall
+
+To remove **everything** (app layer *and* the Intel GPU driver + Podman host layer) and rebuild
+from scratch. Use `sudo` so the host-layer reset can remove packages; it still targets your normal
+user's `~/.hermes`, rootless Podman store, and `~/models` (and sweeps root's Podman store for any
+`sudo`-created containers):
+
+```bash
+git pull                          # 1. get the latest code
+sudo ./uninstall.sh --host --yes  # 2. wipe app layer + host layer (unattended)
+./install.sh                      # 3. bootstrap; reinstalls the host stack (sudo), then agent + demo
+sudo reboot                       # 4. reboot after the GPU driver reinstall
+./install.sh                      # 5. re-run after reboot (idempotent) to finish
+```
+
+For the common case — retesting the stack without reinstalling GPU drivers — skip `--host` and the
+reboot:
+
+```bash
+git pull && ./uninstall.sh --yes && ./install.sh
+```
 
 ## Measure it
 
