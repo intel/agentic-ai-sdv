@@ -72,18 +72,17 @@ hermes config set model.api_key  EMPTY          # local vLLM ignores this
 | `--installer-url URL` | Use a specific `install.sh` instead of the one derived from the pin |
 
 **Release pin.** By default every install uses `HERMES_PIN_TAG` from
-`hermes-pinned.version` (currently **v2026.8.31**). Re-running
+`hermes-pinned.version` (currently **v1.0.6**). Re-running
 `install.sh agent setup` or `demo setup` re-invokes the official installer with
 `--branch <tag>` when the git checkout under `~/.hermes/hermes-agent` does not
 match that release. Bump the pin only after smoke-testing gateway, MCP, and demo chat.
 
 **The installer follows the pin too.** `https://hermes-agent.nousresearch.com/install.sh`
 always serves the installer from upstream `main`, and an installer is only
-guaranteed to work against the tree it shipped with. After v2026.8.31 upstream
-moved dependency installation into a `pm/` package that exists on `main` but in
-none of the tagged releases, so the latest installer against a pinned checkout
-fails with `awk: cannot open .../hermes-agent/pm/lock.json` followed by
-`No module named 'pm'` → `pm install failed`. The script therefore fetches
+guaranteed to work against the tree it shipped with. (Historically, after
+v2026.8.31 upstream moved dependency installation into a `pm/` package that
+existed on `main` but not in older tags, so a CDN installer against a pinned
+checkout failed with `No module named 'pm'`.) The script therefore fetches
 `scripts/install.sh` from the repo **at the pinned ref**
 (`raw.githubusercontent.com/NousResearch/hermes-agent/<ref>/scripts/install.sh`)
 rather than from the CDN. The CDN is used only when nothing is pinned. Override

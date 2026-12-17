@@ -926,7 +926,7 @@ docker run -d --name ovms --restart unless-stopped \
   --group-add "$(stat -c '%g' /dev/dri/render* | head -n 1)" \
   -p 127.0.0.1:8100:8000 \
   -v "$HOME/models/ovms:/models:rw" \
-  openvino/model_server:2026.4.1-gpu \
+  openvino/model_server:2026.5.0-gpu \
   --source_model OpenVINO/Qwen3.6-35B-A3B-int4-ov \
   --model_repository_path /models \
   --task text_generation \
@@ -962,7 +962,7 @@ Key knobs:
 | `OVMS_MAX_NUM_BATCHED_TOKENS` | *(unset)* | Cap batched tokens (memory/throughput tuning) |
 | `OVMS_MAX_NUM_SEQS` | *(unset)* | Max concurrent sequences |
 | `OVMS_CACHE_SIZE` | *(unset)* | KV cache size in GB (0 = dynamic) |
-| `OVMS_IMAGE` | `openvino/model_server:2026.4.1-gpu` | Container image (OpenVINO 2026.4.1; offline: drop `openvino-model-server.tar` here) |
+| `OVMS_IMAGE` | `openvino/model_server:2026.5.0-gpu` | Container image (OpenVINO 2026.5.0; offline: drop `openvino-model-server.tar` here) |
 | `OVMS_EXTRA_ARGS` | *(empty)* | Extra args appended to the OVMS serve command |
 
 The container runs as your host `uid:gid` with the `render` group added and

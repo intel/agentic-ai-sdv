@@ -112,10 +112,10 @@ trap restore_repo_ownership EXIT
 #   SGLang: 02-local-inferencing/deploy-sglang.conf
 DEFAULT_MODEL="qwen3.6-35b-a3b"
 DEFAULT_MODEL_OVMS="qwen3.5-4b-int4"
-# WSL OVMS default: Phi-3.5-mini (~2 GB, 131K) — loads on WSL GPU and clears
-# Hermes' 64K floor without thrashing a ~15 GB laptop (unlike llama.cpp @ 64K KV
-# or Qwen3-Coder-30B). Bare metal keeps the multimodal VLM default.
-DEFAULT_MODEL_OVMS_WSL="phi3.5-mini-int4"
+# WSL OVMS default: Phi-4-mini INT8 (~3.9 GB, 131K) — loads on WSL GPU and clears
+# Hermes' 64K floor without thrashing a ~15 GB laptop. Bare metal keeps the
+# multimodal VLM default (qwen3.5-4b-int4).
+DEFAULT_MODEL_OVMS_WSL="phi4-mini-int8"
 DEFAULT_MODEL_SGLANG="sglang-qwen3.5-4b"
 # Optional llama.cpp profile (not the WSL default — 64K KV OOMs small hosts).
 DEFAULT_MODEL_LLAMACPP="qwen3-8b-q4"
@@ -146,7 +146,7 @@ _resolve_setup_model_default() {
     [[ "$model_explicit" -eq 1 ]] && return 0
     case "$INFER_BACKEND" in
         ovms)
-            # WSL: Phi-3.5-mini (fits laptop + Hermes 64K). Bare metal: VLM default.
+            # WSL: Phi-4-mini INT8 (fits laptop + Hermes 64K). Bare metal: VLM default.
             if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
                 SETUP_MODEL="$DEFAULT_MODEL_OVMS_WSL"
             else
@@ -374,7 +374,7 @@ Actions:
                   Options:
                     --model NAME       Model from the backend's config file
                                        (default: qwen3.5-4b-int4 for OVMS,
-                                        phi3.5-mini-int4 under WSL;
+                                        phi4-mini-int8 under WSL;
                                         qwen3.6-35b-a3b for vLLM,
                                         sglang-qwen3.5-4b for SGLang)
                     --backend vllm|ovms|sglang|llamacpp  Force inference backend

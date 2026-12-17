@@ -15,7 +15,7 @@
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-IMAGE="${OVMS_IMAGE:-docker.io/openvino/model_server:2026.4.1-gpu}"
+IMAGE="${OVMS_IMAGE:-docker.io/openvino/model_server:2026.5.0-gpu}"
 CONTAINER_NAME="${OVMS_CONTAINER_NAME:-ovms}"
 HOST_PORT="${OVMS_PORT:-8000}"
 

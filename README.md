@@ -186,18 +186,18 @@ INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less
 - **GPU passthrough is automatic.** OVMS detects WSL and maps `/dev/dxg` + the Windows driver
   runtime (`/usr/lib/wsl`) into the container instead of the bare-metal `/dev/dri` render node
   (which under WSL is only the D3D12 graphics node). No flags needed; `OVMS_WSL_GPU=0` opts out.
-- **OVMS + Phi-3.5-mini by default.** On WSL, setup picks `phi3.5-mini-int4` (~2 GB, 131K
-  context) so Hermes' ≥64K floor is met without thrashing a ~15 GB laptop. The bare-metal
-  multimodal default segfaults under Hermes load on the WSL iGPU; Qwen3-Coder-30B OOMs; llama.cpp
-  at 64K KV can lock up the host. EdgeMart table *vision* still needs bare-metal OVMS. Phi is a
-  workable chat baseline — tool/agent quality is weaker than Qwen. Override with `--model` /
-  `--llamacpp` if you have more RAM.
+- **OVMS + Phi-4-mini INT8 by default.** On WSL, setup picks `phi4-mini-int8` (~3.9 GB, 131K
+  context, `phi4` tool parser) so Hermes' ≥64K floor is met without thrashing a ~15 GB laptop.
+  Bare metal keeps `qwen3.5-4b-int4` (VLM). The multimodal default OOMs/segfaults under Hermes on
+  the WSL iGPU. Phi is a workable chat baseline — disable Hermes skills if you see
+  `<SKILL_PRUNED>` noise; EdgeMart tools/vision still need bare-metal Qwen. Override with
+  `--model` if needed.
 
 ### 3. Verify the GPU is live
 
 ```bash
 ./install.sh doctor              # should report: WSL2 detected (/dev/dxg present)
-docker logs phi3.5-mini-int4     # look for: Available devices ... CPU, GPU + AVAILABLE
+docker logs phi4-mini-int8       # look for: Available devices ... CPU, GPU + AVAILABLE
 curl -s http://127.0.0.1:8104/v1/config
 ```
 
@@ -217,7 +217,7 @@ small default 4B up to big models (like the 35B MoE) that OOM under vLLM. Switch
 flag on any `agent`/`inference`/`demo` command:
 
 ```bash
-./install.sh agent setup                # OVMS (default): Phi-3.5 on WSL / Qwen3.5-4B on bare metal
+./install.sh agent setup                # OVMS (default): Phi-4-mini on WSL / Qwen3.5-4B on bare metal
 ./install.sh agent setup --llamacpp     # optional llama.cpp GGUF (needs RAM for 64K KV)
 ./install.sh agent setup --vllm         # vLLM, port 8000, API /v1
 ./install.sh agent setup --sglang       # SGLang on Intel XPU, port 8301
