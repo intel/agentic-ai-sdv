@@ -1,0 +1,3 @@
+# Markdown here relies on indented list-continuation lines and <details> blocks
+# that Prettier reflows/breaks. Keep docs out of any Prettier runs.
+*.md

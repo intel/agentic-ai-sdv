@@ -170,8 +170,14 @@ Update's bundled driver is often too old to expose compute to WSL. After updatin
 ### 2. Install inside WSL
 
 ```bash
-sudo apt-get update && sudo apt-get install -y podman   # one-time, if no engine yet
-INSTALL_SKIP_HOST=1 ./install.sh                        # host-less + GPU + Hermes (+ EdgeMart)
+./install-wsl.sh         # installs podman (if needed) + runs INSTALL_SKIP_HOST=1 ./install.sh
+```
+
+`install-wsl.sh` is a thin WSL-only wrapper that does exactly the two WSL-specific steps:
+
+```bash
+sudo apt-get update && sudo apt-get install -y podman podman-docker  # one-time, if no engine yet
+INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less + GPU + Hermes (+ EdgeMart)
 ```
 
 - **Skip the host install.** WSL uses Microsoft's kernel and the Windows driver, so the bare-metal
