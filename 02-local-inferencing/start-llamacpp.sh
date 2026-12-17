@@ -48,8 +48,10 @@ LLAMACPP_MODEL_NAME="${LLAMACPP_MODEL_NAME:-$(basename "$GGUF_FILE" .gguf)}"
 LLAMACPP_CTX="${LLAMACPP_CTX:-8192}"
 LLAMACPP_N_GPU_LAYERS="${LLAMACPP_N_GPU_LAYERS:-999}"
 LLAMACPP_MODEL_CACHE_ROOT="${LLAMACPP_MODEL_CACHE_ROOT:-${HF_MODEL_CACHE_ROOT:-$HOME/models/llamacpp}}"
-# Image used only for `hf download` when the host has no `hf` CLI (server image has no HF tools).
-LLAMACPP_HF_IMAGE="${LLAMACPP_HF_IMAGE:-docker.io/intel/llm-scaler-vllm:0.26.0-b2}"
+# Optional override: a container image with an `hf` CLI, used ONLY when host has no
+# hf/huggingface-cli/curl path. Do NOT default to llm-scaler-vllm — that image is
+# multi-GB and unrelated to llama.cpp (was pulling it just to download a GGUF).
+LLAMACPP_HF_IMAGE="${LLAMACPP_HF_IMAGE:-}"
 
 # --- Multi-GPU knobs (all overridable per model in deploy-llamacpp.conf) -----
 # LLAMACPP_GPU_AUTO      1 = auto-detect devices/split when not pinned below.
@@ -96,22 +98,56 @@ model_cached() {
 }
 
 download_gguf() {
-  mkdir -p "$LLAMACPP_MODEL_CACHE_ROOT"
+  mkdir -p "$CACHE_DIR"
   if [ ! -w "$LLAMACPP_MODEL_CACHE_ROOT" ]; then
     echo "ERROR: Model cache root is not writable: $LLAMACPP_MODEL_CACHE_ROOT"
     exit 1
   fi
   resolve_docker_network_opts
+
+  # Prefer lightweight host tools. Never pull llm-scaler just to fetch a GGUF.
   if command -v hf >/dev/null 2>&1; then
     echo "    Downloading via host 'hf' CLI..."
     HF_TOKEN="${HF_TOKEN:-}" hf download "$HF_MODEL_ID" "$GGUF_FILE" \
       --local-dir "$CACHE_DIR"
-  else
+  elif command -v huggingface-cli >/dev/null 2>&1; then
+    echo "    Downloading via host 'huggingface-cli'..."
+    HF_TOKEN="${HF_TOKEN:-}" huggingface-cli download "$HF_MODEL_ID" "$GGUF_FILE" \
+      --local-dir "$CACHE_DIR"
+  elif python3 -c 'import huggingface_hub' >/dev/null 2>&1; then
+    echo "    Downloading via python huggingface_hub..."
+    HF_MODEL_ID="$HF_MODEL_ID" GGUF_FILE="$GGUF_FILE" CACHE_DIR="$CACHE_DIR" \
+      HF_TOKEN="${HF_TOKEN:-}" python3 - <<'PY'
+from huggingface_hub import hf_hub_download
+import os
+hf_hub_download(
+    repo_id=os.environ["HF_MODEL_ID"],
+    filename=os.environ["GGUF_FILE"],
+    local_dir=os.environ["CACHE_DIR"],
+    token=os.environ.get("HF_TOKEN") or None,
+)
+PY
+  elif command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
+    # Direct resolve URL — works for public repos; pass HF_TOKEN for gated ones.
+    local url="https://huggingface.co/${HF_MODEL_ID}/resolve/main/${GGUF_FILE}"
+    local tmp="$TARGET_ON_HOST.partial"
+    echo "    Downloading via HTTP: $url"
+    if command -v curl >/dev/null 2>&1; then
+      local curl_auth=()
+      [ -n "${HF_TOKEN:-}" ] && curl_auth=(-H "Authorization: Bearer ${HF_TOKEN}")
+      curl -fL --retry 3 --retry-delay 2 "${curl_auth[@]}" -o "$tmp" "$url"
+    else
+      local wget_auth=()
+      [ -n "${HF_TOKEN:-}" ] && wget_auth=(--header="Authorization: Bearer ${HF_TOKEN}")
+      wget -O "$tmp" "${wget_auth[@]}" "$url"
+    fi
+    mv -f "$tmp" "$TARGET_ON_HOST"
+  elif [ -n "$LLAMACPP_HF_IMAGE" ]; then
     echo "    Downloading via container HF CLI ($LLAMACPP_HF_IMAGE)..."
     if ! docker image inspect "$LLAMACPP_HF_IMAGE" >/dev/null 2>&1; then
       echo "    Pulling HF helper image: $LLAMACPP_HF_IMAGE"
       docker pull "$LLAMACPP_HF_IMAGE" || {
-        echo "ERROR: need 'hf' on PATH or a pullable LLAMACPP_HF_IMAGE for first download."
+        echo "ERROR: could not pull LLAMACPP_HF_IMAGE=$LLAMACPP_HF_IMAGE"
         exit 1
       }
     fi
@@ -123,6 +159,12 @@ download_gguf() {
       --entrypoint hf \
       "$LLAMACPP_HF_IMAGE" download "$HF_MODEL_ID" "$GGUF_FILE" \
       --local-dir "/models/$MODEL_DIR_BASENAME"
+  else
+    echo "ERROR: no GGUF downloader available."
+    echo "  Install one of: 'hf' (huggingface_hub), curl, or wget;"
+    echo "  or set LLAMACPP_HF_IMAGE to an image that provides the 'hf' CLI."
+    echo "  Do not use llm-scaler-vllm for this — it is unrelated and multi-GB."
+    exit 1
   fi
   if ! model_cached; then
     echo "ERROR: download finished but GGUF not found: $TARGET_ON_HOST"

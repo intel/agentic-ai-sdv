@@ -1042,7 +1042,7 @@ model qwen25-7b-q4 HF_MODEL_ID=bartowski/Qwen2.5-7B-Instruct-GGUF \
 | `LLAMACPP_MODEL_CACHE_ROOT` | `$HOME/models/llamacpp` | Persistent GGUF cache |
 | `LLAMACPP_BACKEND` | `vulkan` | Acceleration backend: `vulkan` or `openvino` (selects the matching b11960 server image) |
 | `LLAMACPP_IMAGE` | `server-vulkan-b11960` / `server-openvino-b11960` | Server image (default follows `LLAMACPP_BACKEND`; both under `ghcr.io/ggml-org/llama.cpp`) |
-| `LLAMACPP_HF_IMAGE` | `intel/llm-scaler-vllm:0.26.0-b2` | HF download helper when host has no `hf` CLI |
+| `LLAMACPP_HF_IMAGE` | *(unset)* | Optional image with an `hf` CLI — only used if host has no `hf`/`curl`/`wget`. Do **not** point this at llm-scaler |
 | `LLAMACPP_EXTRA_ARGS` | *(empty)* | Extra args appended to `llama-server` |
 | `LLAMACPP_SKIP_VULKAN_CHECK` | `0` | Set `1` to skip `./check_vulkan_gpu.sh` |
 | `VK_ICD_FILENAMES` | *(unset)* | Pin Vulkan ICD if multiple GPUs confuse selection |
@@ -1080,7 +1080,7 @@ Tool-calling quality depends on the GGUF + `--jinja` — not parity with vLLM
 | Container exits immediately | `docker logs <name>` — Vulkan init / wrong GGUF path / OOM |
 | `loading(000)` forever | Model still loading; watch logs; first Vulkan load can take minutes |
 | Permission denied on `/dev/dri` | Rootless Podman: user in `render`/`video`; compare with working OVMS GPU launch |
-| Download fails, no `hf` on host | Install `huggingface_hub` CLI or ensure `LLAMACPP_HF_IMAGE` is pullable |
+| Download fails / pulls llm-scaler | Host needs `curl`/`wget` or `hf`; GGUF download no longer defaults to llm-scaler. Set `LLAMACPP_HF_IMAGE` only if you intentionally want a helper container |
 | Image not found offline | `docker load -i llama-cpp-vulkan.tar` (create it on a connected host with `docker pull ... && docker save ... -o llama-cpp-vulkan.tar`) |
 
 ---
