@@ -112,17 +112,16 @@ trap restore_repo_ownership EXIT
 #   SGLang: 02-local-inferencing/deploy-sglang.conf
 DEFAULT_MODEL="qwen3.6-35b-a3b"
 DEFAULT_MODEL_OVMS="qwen3.5-4b-int4"
-# WSL OVMS fallback when user forces --ovms: text MoE with >=64K (dense Qwen3-8B
-# OV IR is only 40K; multimodal VLM segfaults on WSL GPU). Prefer llama.cpp on WSL.
-DEFAULT_MODEL_OVMS_WSL="qwen3-coder-30b-a3b-int4"
+# WSL OVMS default: Phi-3.5-mini (~2 GB, 131K) — loads on WSL GPU and clears
+# Hermes' 64K floor without thrashing a ~15 GB laptop (unlike llama.cpp @ 64K KV
+# or Qwen3-Coder-30B). Bare metal keeps the multimodal VLM default.
+DEFAULT_MODEL_OVMS_WSL="phi3.5-mini-int4"
 DEFAULT_MODEL_SGLANG="sglang-qwen3.5-4b"
-# llama.cpp Hermes-ready default: Qwen3-8B GGUF @ 64K context (see deploy-llamacpp.conf).
+# Optional llama.cpp profile (not the WSL default — 64K KV OOMs small hosts).
 DEFAULT_MODEL_LLAMACPP="qwen3-8b-q4"
 
-# Inference backend: OVMS (default on bare metal) or vLLM / SGLang / llama.cpp.
-# On WSL, apply_infer_backend_auto prefers llama.cpp (Vulkan/GGUF) so Hermes can
-# use Qwen3-8B @ 64K — OVMS IR for dense Qwen3-8B is only 40K. Opt in explicitly
-# with --backend / --ovms / --vllm / --sglang / --llamacpp, or INFER_BACKEND=...
+# Inference backend: OVMS (default) or vLLM / SGLang / llama.cpp. Opt in with
+# `--backend` / `--ovms` / `--vllm` / `--sglang` / `--llamacpp`, or INFER_BACKEND=...
 INFER_BACKEND_FROM_ENV="${INFER_BACKEND:+1}"
 INFER_BACKEND="${INFER_BACKEND:-ovms}"
 
@@ -133,18 +132,13 @@ validate_infer_backend() {
     esac
 }
 
-# apply_infer_backend_auto — default to OVMS on bare metal, llama.cpp on WSL,
-# unless a backend was chosen explicitly. Skipped when INFER_BACKEND_AUTO=0.
+# apply_infer_backend_auto — default to OVMS unless a backend was chosen
+# explicitly. Skipped when INFER_BACKEND_AUTO=0.
 apply_infer_backend_auto() {
     [[ "${SETUP_BACKEND_EXPLICIT:-0}" -eq 1 ]] && return 0
     [[ "${INFER_BACKEND_AUTO:-1}" == "0" ]] && return 0
-    if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
-        INFER_BACKEND=llamacpp
-        log_info "Selected inference backend: llamacpp (WSL default — Hermes-ready Qwen3-8B GGUF @ 64K). Use --ovms to force OVMS."
-    else
-        INFER_BACKEND=ovms
-        log_info "Selected inference backend: ovms (default). Use --vllm / --llamacpp to opt into other backends."
-    fi
+    INFER_BACKEND=ovms
+    log_info "Selected inference backend: ovms (default). Use --vllm / --llamacpp to opt into other backends."
 }
 
 _resolve_setup_model_default() {
@@ -152,7 +146,7 @@ _resolve_setup_model_default() {
     [[ "$model_explicit" -eq 1 ]] && return 0
     case "$INFER_BACKEND" in
         ovms)
-            # WSL + --ovms: text MoE fallback. Bare metal: VLM default.
+            # WSL: Phi-3.5-mini (fits laptop + Hermes 64K). Bare metal: VLM default.
             if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
                 SETUP_MODEL="$DEFAULT_MODEL_OVMS_WSL"
             else
@@ -380,7 +374,7 @@ Actions:
                   Options:
                     --model NAME       Model from the backend's config file
                                        (default: qwen3.5-4b-int4 for OVMS,
-                                        qwen3-8b-q4 + llamacpp under WSL;
+                                        phi3.5-mini-int4 under WSL;
                                         qwen3.6-35b-a3b for vLLM,
                                         sglang-qwen3.5-4b for SGLang)
                     --backend vllm|ovms|sglang|llamacpp  Force inference backend

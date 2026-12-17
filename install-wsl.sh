@@ -28,7 +28,7 @@
 #   ./install-wsl.sh [install.sh args...]
 # e.g.
 #   ./install-wsl.sh                 # host-less install + GPU + Hermes (+ EdgeMart)
-#   ./install-wsl.sh --llamacpp --model qwen3-8b-q4
+#   ./install-wsl.sh --model phi3.5-mini-int4
 #
 set -euo pipefail
 
