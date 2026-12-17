@@ -1158,6 +1158,17 @@ cmd_doctor() {
     else
         log_warn "  [missing] no /dev/dri render nodes (GPU inference will not work)"
     fi
+    # WSL2 note (only prints under WSL; no effect on bare-metal Linux). On WSL the
+    # Intel GPU compute path is /dev/dxg + the Windows driver runtime, not /dev/dri,
+    # and the bare-metal 01-host-installer stack does not apply.
+    if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+        if [[ -e /dev/dxg ]]; then
+            log_info "  [ok] WSL2 detected (/dev/dxg present) — OVMS auto-maps /dev/dxg + /usr/lib/wsl for Intel GPU"
+        else
+            log_warn "  [warn] WSL2 detected but /dev/dxg missing — GPU unavailable; use OVMS_TARGET_DEVICE=CPU"
+        fi
+        log_info "        On WSL run with INSTALL_SKIP_HOST=1 (the bare-metal Intel host install does not apply)"
+    fi
     log_info "Disk space on $REPO_ROOT:"
     df -h "$REPO_ROOT" | sed 's/^/    /'
     echo

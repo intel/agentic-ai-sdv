@@ -198,8 +198,24 @@ fi
 # GPU passthrough: expose /dev/dri (device group is handled by OVMS_GROUP_OPTS,
 # set runtime-aware above). CPU target needs no device.
 DEVICE_OPTS=()
+WSL_GPU_OPTS=()
 if [ "$OVMS_TARGET_DEVICE" != "CPU" ]; then
   DEVICE_OPTS=(--device /dev/dri)
+  # WSL2: Intel GPU compute runs over /dev/dxg plus the Windows driver store under
+  # /usr/lib/wsl (loaded via libdxcore) — NOT the bare-metal /dev/dri render node,
+  # which under WSL is only the D3D12 graphics node (OpenVINO sees CPU-only without
+  # this). When running under WSL with a dxg device present, also map /dev/dxg and
+  # the WSL runtime so OVMS's OpenVINO can enumerate the virtualized GPU. The pull
+  # step above needs none of this. Disable with OVMS_WSL_GPU=0 if it misbehaves.
+  if [ "${OVMS_WSL_GPU:-auto}" != "0" ] \
+     && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null \
+     && [ -e /dev/dxg ]; then
+    DEVICE_OPTS+=(--device /dev/dxg)
+    if [ -d /usr/lib/wsl ]; then
+      WSL_GPU_OPTS=(-v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib)
+      echo "    WSL detected: mapping /dev/dxg + /usr/lib/wsl for Intel GPU compute"
+    fi
+  fi
 fi
 
 # Optional text_generation args, only added when the knob is set.
@@ -221,6 +237,7 @@ docker run -d --name "$CONTAINER_NAME" --restart unless-stopped \
   --user "$OVMS_RUN_USER" \
   "${OVMS_GROUP_OPTS[@]}" \
   "${DEVICE_OPTS[@]}" \
+  "${WSL_GPU_OPTS[@]}" \
   -p "127.0.0.1:${HOST_PORT}:8000" \
   -v "$OVMS_MODEL_REPO_ROOT:/models:rw" \
   "$IMAGE" \

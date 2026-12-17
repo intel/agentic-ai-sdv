@@ -144,6 +144,56 @@ curl http://localhost:8102/v1/config               # OVMS readiness check
 The full model registry, ports, and tuning live in
 [`02-local-inferencing/README.md`](02-local-inferencing/README.md).
 
+## Running on WSL2 (Windows)
+
+The stack runs under **WSL2** with Intel **GPU** acceleration. GPU passthrough on WSL comes from
+the **Windows** Intel driver, not from anything installed inside Linux — so there's some one-time
+Windows-side setup, and you skip the bare-metal host installer.
+
+### 1. Windows-side prerequisites (do these first)
+
+GPU compute inside WSL is provided by the Windows Intel Graphics driver (which ships the WSL
+Level-Zero runtime and exposes the GPU to Linux as `/dev/dxg`). Without a recent driver you'll get
+**CPU only**. In Windows (PowerShell):
+
+```powershell
+wsl --update            # latest WSL kernel (needed for /dev/dxg GPU passthrough)
+wsl --version           # confirm WSL 2.x
+```
+
+Then **update the Intel Graphics driver** to the latest version — via
+[Intel's download center](https://www.intel.com/content/www/us/en/download-center/home.html) (search
+your GPU, e.g. "Intel Arc & Iris Xe Graphics") or the Intel Driver & Support Assistant. Windows
+Update's bundled driver is often too old to expose compute to WSL. After updating, run
+`wsl --shutdown` in PowerShell so the new runtime is picked up.
+
+### 2. Install inside WSL
+
+```bash
+sudo apt-get update && sudo apt-get install -y podman   # one-time, if no engine yet
+INSTALL_SKIP_HOST=1 ./install.sh                        # host-less + GPU + Hermes (+ EdgeMart)
+```
+
+- **Skip the host install.** WSL uses Microsoft's kernel and the Windows driver, so the bare-metal
+  GPU stack from `01-host-installer` does not apply (and shouldn't be installed) — hence
+  `INSTALL_SKIP_HOST=1`.
+- **GPU passthrough is automatic.** OVMS detects WSL and maps `/dev/dxg` + the Windows driver
+  runtime (`/usr/lib/wsl`) into the container instead of the bare-metal `/dev/dri` render node
+  (which under WSL is only the D3D12 graphics node). No flags needed; `OVMS_WSL_GPU=0` opts out.
+
+### 3. Verify the GPU is live
+
+```bash
+./install.sh doctor              # should report: WSL2 detected (/dev/dxg present)
+docker logs qwen3.5-4b-int4      # look for: Available devices for OpenVINO: CPU, GPU
+```
+
+If OVMS logs only `CPU`, your Windows Intel driver is too old or WSL needs a restart — redo the
+driver update and `wsl --shutdown` above.
+
+> [!NOTE]
+> GPU acceleration on WSL is **OVMS only**; the `--vllm` / `--sglang` XPU paths are not WSL-adapted.
+
 ## Pick a backend
 
 The model server defaults to **OVMS** ([OpenVINO Model Server](https://github.com/openvinotoolkit/model_server)),
