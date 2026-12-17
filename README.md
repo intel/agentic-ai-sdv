@@ -186,17 +186,18 @@ INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less
 - **GPU passthrough is automatic.** OVMS detects WSL and maps `/dev/dxg` + the Windows driver
   runtime (`/usr/lib/wsl`) into the container instead of the bare-metal `/dev/dri` render node
   (which under WSL is only the D3D12 graphics node). No flags needed; `OVMS_WSL_GPU=0` opts out.
-- **Text-only model by default.** On WSL, setup picks `qwen3-8b-int4` (text Qwen3-8B) instead of
-  the bare-metal multimodal default — multimodal VLMs have been unstable on the WSL iGPU under
-  Hermes tool+context load. EdgeMart's table *vision* analysis therefore needs bare-metal Linux;
+- **Text-only model by default.** On WSL, setup picks `qwen3-coder-30b-a3b-int4` (text MoE,
+  ~16 GB, 262K context) instead of the bare-metal multimodal default — multimodal VLMs have been
+  unstable on the WSL iGPU under Hermes tool+context load, and denser Qwen3-8B is only 40K (below
+  Hermes' hard 64K floor). EdgeMart's table *vision* analysis therefore needs bare-metal Linux;
   the rest of the agent stack works normally. Override with `--model` if you want a different
-  profile.
+  profile. Free ~17 GB before first pull if the old VLM/8B cache is still around.
 
 ### 3. Verify the GPU is live
 
 ```bash
 ./install.sh doctor              # should report: WSL2 detected (/dev/dxg present)
-docker logs qwen3-8b-int4        # look for: Available devices for OpenVINO: CPU, GPU
+docker logs qwen3-coder-30b-a3b-int4   # look for: Available devices for OpenVINO: CPU, GPU
 ```
 
 If OVMS logs only `CPU`, your Windows Intel driver is too old or WSL needs a restart — redo the
