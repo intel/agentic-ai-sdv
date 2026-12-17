@@ -256,6 +256,29 @@ ENV_ARGS=()
 [ -n "${VK_ICD_FILENAMES:-}" ] && ENV_ARGS+=(-e "VK_ICD_FILENAMES=$VK_ICD_FILENAMES")
 [ -n "${GGML_VK_VISIBLE_DEVICES:-}" ] && ENV_ARGS+=(-e "GGML_VK_VISIBLE_DEVICES=$GGML_VK_VISIBLE_DEVICES")
 
+# Device + WSL GPU: always map /dev/dri. Under WSL2 also map /dev/dxg and the
+# Windows driver store (same recipe as start-ovms.sh) so Vulkan/OpenVINO can see
+# the Intel GPU. Opt out with LLAMACPP_WSL_GPU=0. Detection is false on bare metal.
+DEVICE_OPTS=(--device /dev/dri)
+WSL_GPU_OPTS=()
+if [ "${LLAMACPP_WSL_GPU:-auto}" != "0" ] \
+   && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null \
+   && [ -e /dev/dxg ]; then
+  DEVICE_OPTS+=(--device /dev/dxg)
+  if [ -d /usr/lib/wsl ]; then
+    WSL_GPU_OPTS=(-v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib)
+    echo "    WSL detected: mapping /dev/dxg + /usr/lib/wsl for GPU"
+  fi
+fi
+
+# Cap crash-loop dumps on WSL (same rationale as start-ovms.sh); bare metal keeps
+# unless-stopped.
+LLAMACPP_RESTART_POLICY="unless-stopped"
+if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+  LLAMACPP_RESTART_POLICY="on-failure:2"
+  echo "    WSL detected: using --restart $LLAMACPP_RESTART_POLICY"
+fi
+
 echo "==> Start container ($IMAGE)"
 echo "    Backend: $LLAMACPP_BACKEND"
 echo "    Served name: $LLAMACPP_MODEL_NAME"
@@ -265,12 +288,13 @@ if [ "$LLAMACPP_BACKEND" = vulkan ]; then
 fi
 
 set -x
-docker run -d --name "$CONTAINER_NAME" --restart unless-stopped \
+docker run -d --name "$CONTAINER_NAME" --restart "$LLAMACPP_RESTART_POLICY" \
   --pull=never \
   "${DOCKER_NETWORK_OPTS[@]}" \
   --user "$LLAMACPP_RUN_USER" \
   "${LLAMACPP_GROUP_OPTS[@]}" \
-  --device /dev/dri \
+  "${DEVICE_OPTS[@]}" \
+  "${WSL_GPU_OPTS[@]}" \
   "${ENV_ARGS[@]}" \
   -p "127.0.0.1:${HOST_PORT}:${CONTAINER_PORT}" \
   -v "$LLAMACPP_MODEL_CACHE_ROOT:/models:ro" \

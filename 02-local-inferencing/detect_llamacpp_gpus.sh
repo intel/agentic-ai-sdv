@@ -62,10 +62,21 @@ log "detect_llamacpp_gpus: discrete GPU count (host) = $M"
 resolve_run_identity
 
 # --list-devices is cheap: no model load, prints the device table and exits.
+# Under WSL2 also map /dev/dxg + /usr/lib/wsl (same as start-llamacpp.sh) so
+# Vulkan can see the Intel GPU; bare metal keeps /dev/dri only.
+DEVICE_OPTS=(--device /dev/dri)
+WSL_GPU_OPTS=()
+if [ "${LLAMACPP_WSL_GPU:-auto}" != "0" ] \
+   && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null \
+   && [ -e /dev/dxg ]; then
+  DEVICE_OPTS+=(--device /dev/dxg)
+  [ -d /usr/lib/wsl ] && WSL_GPU_OPTS=(-v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib)
+fi
 raw="$("$DOCKER_BIN" run --rm --pull=never \
         --user "$RUN_USER" \
         "${GROUP_OPTS[@]}" \
-        --device /dev/dri \
+        "${DEVICE_OPTS[@]}" \
+        "${WSL_GPU_OPTS[@]}" \
         "$IMAGE" --list-devices 2>&1)" || {
   log "detect_llamacpp_gpus: '--list-devices' failed:"
   log "$raw"

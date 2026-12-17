@@ -1067,7 +1067,11 @@ docker exec <container> /app/llama-server --list-devices
 
 **Prerequisites:** `/dev/dri/renderD*`, Mesa ANV (container image includes `mesa-vulkan-drivers`; host drivers should match a working Arc Vulkan setup). Optional: `vulkan-tools` on the host for `./check_vulkan_gpu.sh`.
 
-**Hermes:** wire manually: `hermes config set model.base_url http://127.0.0.1:8200/v1` and set `model.default` to `LLAMACPP_MODEL_NAME`. Tool-calling quality depends on the GGUF and llama.cpp templates — not parity with vLLM `VLLM_TOOL_CALL_PARSER`.
+**Hermes:** `./install.sh agent setup --llamacpp` (WSL default) wires Hermes to
+`http://127.0.0.1:<LLAMACPP_PORT>/v1` and `LLAMACPP_MODEL_NAME`. For Hermes the
+model's `LLAMACPP_CTX` must be ≥65536 (see `qwen3-8b-q4` in `deploy-llamacpp.conf`).
+Tool-calling quality depends on the GGUF + `--jinja` — not parity with vLLM
+`VLLM_TOOL_CALL_PARSER`.
 
 ### Troubleshooting (llama.cpp)
 

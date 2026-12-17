@@ -186,25 +186,27 @@ INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less
 - **GPU passthrough is automatic.** OVMS detects WSL and maps `/dev/dxg` + the Windows driver
   runtime (`/usr/lib/wsl`) into the container instead of the bare-metal `/dev/dri` render node
   (which under WSL is only the D3D12 graphics node). No flags needed; `OVMS_WSL_GPU=0` opts out.
-- **Text-only model by default.** On WSL, setup picks `qwen3-coder-30b-a3b-int4` (text MoE,
-  ~16 GB, 262K context) instead of the bare-metal multimodal default — multimodal VLMs have been
-  unstable on the WSL iGPU under Hermes tool+context load, and denser Qwen3-8B is only 40K (below
-  Hermes' hard 64K floor). EdgeMart's table *vision* analysis therefore needs bare-metal Linux;
-  the rest of the agent stack works normally. Override with `--model` if you want a different
-  profile. Free ~17 GB before first pull if the old VLM/8B cache is still around.
+- **llama.cpp + Qwen3-8B by default.** On WSL, setup picks the **llama.cpp** backend with
+  `qwen3-8b-q4` (official `Qwen/Qwen3-8B-GGUF` Q4_K_M, ~5 GB, `-c 65536`) so Hermes' hard ≥64K
+  floor is met. OVMS's dense Qwen3-8B IR is only 40K (no YaRN), the multimodal OVMS default
+  segfaults under Hermes load on the WSL iGPU, and the 30B text MoE OOMs on ~15 GB laptops.
+  EdgeMart table *vision* still needs bare-metal OVMS. Override with `--ovms` / `--model` if needed.
 
 ### 3. Verify the GPU is live
 
 ```bash
 ./install.sh doctor              # should report: WSL2 detected (/dev/dxg present)
-docker logs qwen3-coder-30b-a3b-int4   # look for: Available devices for OpenVINO: CPU, GPU
+docker logs qwen3-8b-q4          # llama.cpp; look for model load + listening on 8080
+curl -s http://127.0.0.1:8201/v1/models
 ```
 
-If OVMS logs only `CPU`, your Windows Intel driver is too old or WSL needs a restart — redo the
-driver update and `wsl --shutdown` above.
+If the container dies or stays on CPU, update the Windows Intel Graphics driver and
+`wsl --shutdown`, then retry. Vulkan needs a working WSL GPU path (`/dev/dxg` + `/usr/lib/wsl`
+are mapped automatically).
 
 > [!NOTE]
-> GPU acceleration on WSL is **OVMS only**; the `--vllm` / `--sglang` XPU paths are not WSL-adapted.
+> On WSL the default inference backend is **llama.cpp** (Vulkan GGUF). `--vllm` / `--sglang` XPU
+> paths are not WSL-adapted; `--ovms` still works for OpenVINO IR experiments.
 > Optional: to stop WSL writing multi-GB process dumps on a crash, add `crashDumpCount=0` under
 > `[wsl2]` in `%UserProfile%\.wslconfig`, then `wsl --shutdown`.
 
@@ -216,15 +218,16 @@ small default 4B up to big models (like the 35B MoE) that OOM under vLLM. Switch
 flag on any `agent`/`inference`/`demo` command:
 
 ```bash
-./install.sh agent setup                # OVMS (default), 4B on port 8102, API /v3
+./install.sh agent setup                # OVMS on bare metal (4B /v3); llama.cpp on WSL (Qwen3-8B /v1)
+./install.sh agent setup --llamacpp     # llama.cpp GGUF, port 8201, API /v1
 ./install.sh agent setup --vllm         # vLLM, port 8000, API /v1
 ./install.sh agent setup --sglang       # SGLang on Intel XPU, port 8301
+./install.sh agent setup --ovms         # force OVMS
 ```
 
-For pre-quantized **GGUF** models there's also a **llama.cpp (Vulkan)** stack. Each backend
-exposes the same `pull` / `up` / `down` / `status` / `logs` surface. Backend details, the model
-registry, context-window requirements (Hermes needs ≥64K), and SGLang hardware notes are all in
-[`02-local-inferencing/README.md`](02-local-inferencing/README.md).
+Each backend exposes the same `pull` / `up` / `down` / `status` / `logs` surface. Backend details,
+the model registry, context-window requirements (Hermes needs ≥64K), and SGLang hardware notes are
+all in [`02-local-inferencing/README.md`](02-local-inferencing/README.md).
 
 ## How it fits together
 

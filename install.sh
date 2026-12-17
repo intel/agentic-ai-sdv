@@ -112,36 +112,39 @@ trap restore_repo_ownership EXIT
 #   SGLang: 02-local-inferencing/deploy-sglang.conf
 DEFAULT_MODEL="qwen3.6-35b-a3b"
 DEFAULT_MODEL_OVMS="qwen3.5-4b-int4"
-# WSL-only OVMS default: text-only Qwen3-Coder 30B-A3B (262K ctx, ~16 GB).
-# Dense Qwen3-8B is only 40K (below Hermes' hard 64K floor); the multimodal
-# qwen3.5-4b VLM segfaults on the WSL iGPU under Hermes' tool+context load.
-# Bare metal keeps DEFAULT_MODEL_OVMS (EdgeMart table vision). Gated by osrelease.
+# WSL OVMS fallback when user forces --ovms: text MoE with >=64K (dense Qwen3-8B
+# OV IR is only 40K; multimodal VLM segfaults on WSL GPU). Prefer llama.cpp on WSL.
 DEFAULT_MODEL_OVMS_WSL="qwen3-coder-30b-a3b-int4"
 DEFAULT_MODEL_SGLANG="sglang-qwen3.5-4b"
+# llama.cpp Hermes-ready default: Qwen3-8B GGUF @ 64K context (see deploy-llamacpp.conf).
+DEFAULT_MODEL_LLAMACPP="qwen3-8b-q4"
 
-# Inference backend: OVMS (default) or vLLM. Opt into vLLM with
-# `--backend vllm`/`--vllm` on setup, or INFER_BACKEND=vllm. OVMS
-# serves pre-converted INT4/INT8 IR on ports 8100+ with an OpenAI-compatible API
-# under /v3 (readiness on /v1/config), vs vLLM's 8000+ and /v1.
+# Inference backend: OVMS (default on bare metal) or vLLM / SGLang / llama.cpp.
+# On WSL, apply_infer_backend_auto prefers llama.cpp (Vulkan/GGUF) so Hermes can
+# use Qwen3-8B @ 64K — OVMS IR for dense Qwen3-8B is only 40K. Opt in explicitly
+# with --backend / --ovms / --vllm / --sglang / --llamacpp, or INFER_BACKEND=...
 INFER_BACKEND_FROM_ENV="${INFER_BACKEND:+1}"
 INFER_BACKEND="${INFER_BACKEND:-ovms}"
 
-# SGLang is opt-in. The default backend is OVMS; pass --vllm to use vLLM.
 validate_infer_backend() {
     case "$INFER_BACKEND" in
-        vllm|ovms|sglang) return 0 ;;
-        *) log_error "Unknown backend '$INFER_BACKEND' (expected: vllm, ovms or sglang)"; return 2 ;;
+        vllm|ovms|sglang|llamacpp) return 0 ;;
+        *) log_error "Unknown backend '$INFER_BACKEND' (expected: vllm, ovms, sglang or llamacpp)"; return 2 ;;
     esac
 }
 
-# apply_infer_backend_auto — default to OVMS unless a backend was chosen
-# explicitly (--backend / --ovms / --vllm / --sglang, or INFER_BACKEND in the
-# environment). Skipped when INFER_BACKEND_AUTO=0; the fallback above is OVMS.
+# apply_infer_backend_auto — default to OVMS on bare metal, llama.cpp on WSL,
+# unless a backend was chosen explicitly. Skipped when INFER_BACKEND_AUTO=0.
 apply_infer_backend_auto() {
     [[ "${SETUP_BACKEND_EXPLICIT:-0}" -eq 1 ]] && return 0
     [[ "${INFER_BACKEND_AUTO:-1}" == "0" ]] && return 0
-    INFER_BACKEND=ovms
-    log_info "Selected inference backend: ovms (default). Use --vllm to opt into vLLM."
+    if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+        INFER_BACKEND=llamacpp
+        log_info "Selected inference backend: llamacpp (WSL default — Hermes-ready Qwen3-8B GGUF @ 64K). Use --ovms to force OVMS."
+    else
+        INFER_BACKEND=ovms
+        log_info "Selected inference backend: ovms (default). Use --vllm / --llamacpp to opt into other backends."
+    fi
 }
 
 _resolve_setup_model_default() {
@@ -149,8 +152,7 @@ _resolve_setup_model_default() {
     [[ "$model_explicit" -eq 1 ]] && return 0
     case "$INFER_BACKEND" in
         ovms)
-            # WSL: prefer the text-only model (multimodal VLM segfaults on WSL GPU).
-            # Bare metal: keep the VLM default. Detection is false on non-WSL kernels.
+            # WSL + --ovms: text MoE fallback. Bare metal: VLM default.
             if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
                 SETUP_MODEL="$DEFAULT_MODEL_OVMS_WSL"
             else
@@ -158,6 +160,7 @@ _resolve_setup_model_default() {
             fi
             ;;
         sglang) SETUP_MODEL="$DEFAULT_MODEL_SGLANG" ;;
+        llamacpp) SETUP_MODEL="$DEFAULT_MODEL_LLAMACPP" ;;
         *) SETUP_MODEL="$DEFAULT_MODEL" ;;
     esac
 }
@@ -377,11 +380,11 @@ Actions:
                   Options:
                     --model NAME       Model from the backend's config file
                                        (default: qwen3.5-4b-int4 for OVMS,
-                                        qwen3-coder-30b-a3b-int4 under WSL;
+                                        qwen3-8b-q4 + llamacpp under WSL;
                                         qwen3.6-35b-a3b for vLLM,
                                         sglang-qwen3.5-4b for SGLang)
-                    --backend vllm|ovms|sglang  Force inference backend
-                    --ovms / --vllm / --sglang  Backend shortcuts
+                    --backend vllm|ovms|sglang|llamacpp  Force inference backend
+                    --ovms / --vllm / --sglang / --llamacpp  Backend shortcuts
                     -n, --dry-run      Preview actions without executing
   status          Show status of inference server and Hermes gateway
   down            Stop the Hermes gateway (inference server left running)
@@ -398,8 +401,8 @@ Usage: install.sh inference <action> [args]
 Stage: inference (02-local-inferencing — vLLM, OVMS or Intel XPU SGLang)
 
 Backend selection (default OVMS):
-  --backend vllm|ovms|sglang  Target the selected backend's deploy script
-  --ovms / --vllm / --sglang  Shortcuts; before or after the action
+  --backend vllm|ovms|sglang|llamacpp  Target the selected backend's deploy script
+  --ovms / --vllm / --sglang / --llamacpp  Shortcuts; before or after the action
   (INFER_BACKEND=sglang env var also works)
 
 Actions:
@@ -674,6 +677,7 @@ infer_deploy() {
     case "$INFER_BACKEND" in
         ovms) script="deploy-ovms.sh" ;;
         sglang) script="deploy-sglang.sh" ;;
+        llamacpp) script="deploy-llamacpp.sh" ;;
     esac
     run_cmd "$script $action $*" "$INFER_DIR" as_real_user "$INFER_DIR/$script" "$action" "$@"
 }
@@ -683,6 +687,7 @@ infer_stop() {
     case "$INFER_BACKEND" in
         ovms) script="stop-ovms.sh" ;;
         sglang) script="stop-sglang.sh" ;;
+        llamacpp) script="stop-llamacpp.sh" ;;
     esac
     run_cmd "$script $*" "$INFER_DIR" as_real_user "$INFER_DIR/$script" "$@"
 }
@@ -706,6 +711,7 @@ infer_measure() {
 # backend-agnostic.
 #   vLLM: deploy.conf, VLLM_PORT/HF_MODEL_ID, chat /v1, readiness /v1/models
 #   OVMS: deploy-ovms.conf, OVMS_PORT/OVMS_MODEL_ID, chat /v3, readiness /v1/config
+#   llama.cpp: deploy-llamacpp.conf, LLAMACPP_PORT/LLAMACPP_MODEL_NAME, chat /v1
 resolve_model_endpoint() {
     local model="$1" conf_file port_key id_key conf_line default_port
     REPLY_BASE_PATH="v1"; REPLY_READY_PATH="v1/models"
@@ -716,6 +722,9 @@ resolve_model_endpoint() {
     elif [[ "$INFER_BACKEND" == sglang ]]; then
         conf_file="$INFER_DIR/deploy-sglang.conf"; port_key="SGLANG_PORT"; id_key="HF_MODEL_ID"
         default_port="8300"
+    elif [[ "$INFER_BACKEND" == llamacpp ]]; then
+        conf_file="$INFER_DIR/deploy-llamacpp.conf"; port_key="LLAMACPP_PORT"; id_key="LLAMACPP_MODEL_NAME"
+        default_port="8200"
     else
         conf_file="$INFER_DIR/deploy.conf"; port_key="VLLM_PORT"; id_key="HF_MODEL_ID"
         default_port="8000"
@@ -741,9 +750,16 @@ resolve_model_endpoint() {
     #         `--model_name`, so the graph is registered under the FULL id
     #         (e.g. OpenVINO/Qwen3.6-35B-A3B-int4-ov). Sending the basename gets
     #         a 404 "Mediapipe graph definition ... not found".
+    #   llama.cpp: --alias LLAMACPP_MODEL_NAME (or GGUF basename without .gguf).
     local raw_id
     raw_id="$(grep -oE "${id_key}=[^ ]+" <<<"$conf_line" | head -n1 | cut -d= -f2 || true)"
     if [[ "$INFER_BACKEND" == ovms ]]; then
+        REPLY_HERMES_MODEL="${raw_id:-$model}"
+    elif [[ "$INFER_BACKEND" == llamacpp ]]; then
+        if [[ -z "$raw_id" ]]; then
+            raw_id="$(grep -oE 'GGUF_FILE=[^ ]+' <<<"$conf_line" | head -n1 | cut -d= -f2 || true)"
+            raw_id="${raw_id%.gguf}"
+        fi
         REPLY_HERMES_MODEL="${raw_id:-$model}"
     else
         REPLY_HERMES_MODEL="$(sed 's#.*/##' <<<"$raw_id" || true)"
@@ -929,6 +945,14 @@ do_agent_setup() {
             log_error "SGLang agent setup requires a configured context of at least 65536 tokens. Use '$DEFAULT_MODEL_SGLANG', or set SGLANG_CONTEXT_LENGTH for a model that supports it. Small smoke-test profiles are inference-only."
             return 2
         fi
+    elif [[ "$INFER_BACKEND" == llamacpp ]]; then
+        local context_line context_length
+        context_line="$(awk -v name="$model" '$1 == "model" && $2 == name { print; exit }' "$INFER_DIR/deploy-llamacpp.conf")" || return 1
+        context_length="$(grep -oE 'LLAMACPP_CTX=[0-9]+' <<<"$context_line" | head -n1 | cut -d= -f2 || true)"
+        if [[ ! "$context_length" =~ ^[0-9]+$ ]] || (( 10#${context_length:-0} < 65536 )); then
+            log_error "llama.cpp agent setup requires LLAMACPP_CTX of at least 65536 (Hermes floor). Use '$DEFAULT_MODEL_LLAMACPP', or raise LLAMACPP_CTX. Small smoke-test profiles are inference-only."
+            return 2
+        fi
     fi
     # A genuine `sudo su -`/root login has no real user to fall back to for
     # Hermes/vLLM state; `sudo ./install.sh ...` (SUDO_USER set) is fine — every
@@ -984,11 +1008,12 @@ _parse_setup_opts() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --model) [[ $# -ge 2 ]] || { log_error "--model requires a value"; return 2; }; SETUP_MODEL="$2"; model_explicit=1; SETUP_MODEL_EXPLICIT=1; shift 2 ;;
-            --backend) [[ $# -ge 2 ]] || { log_error "--backend requires a value (vllm|ovms|sglang)"; return 2; }; INFER_BACKEND="$2"; SETUP_BACKEND_EXPLICIT=1; shift 2 ;;
+            --backend) [[ $# -ge 2 ]] || { log_error "--backend requires a value (vllm|ovms|sglang|llamacpp)"; return 2; }; INFER_BACKEND="$2"; SETUP_BACKEND_EXPLICIT=1; shift 2 ;;
             --backend=*) INFER_BACKEND="${1#*=}"; SETUP_BACKEND_EXPLICIT=1; shift ;;
             --ovms) INFER_BACKEND=ovms; SETUP_BACKEND_EXPLICIT=1; shift ;;
             --vllm) INFER_BACKEND=vllm; SETUP_BACKEND_EXPLICIT=1; shift ;;
             --sglang) INFER_BACKEND=sglang; SETUP_BACKEND_EXPLICIT=1; shift ;;
+            --llamacpp) INFER_BACKEND=llamacpp; SETUP_BACKEND_EXPLICIT=1; shift ;;
             -n|--dry-run) DRY_RUN=1; shift ;;
             -v|--verbose) VERBOSE=1; shift ;;
             -h|--help|help) "$help_fn"; return 10 ;;
@@ -1269,6 +1294,7 @@ case "$STAGE" in
                 --ovms) INFER_BACKEND=ovms ;;
                 --vllm) INFER_BACKEND=vllm ;;
                 --sglang) INFER_BACKEND=sglang ;;
+                --llamacpp) INFER_BACKEND=llamacpp ;;
                 --backend) _i=$((_i + 1)); INFER_BACKEND="${_infer_all[$_i]:-}" ;;
                 --backend=*) INFER_BACKEND="${_infer_all[$_i]#*=}" ;;
                 *) _infer_args+=("${_infer_all[$_i]}") ;;
