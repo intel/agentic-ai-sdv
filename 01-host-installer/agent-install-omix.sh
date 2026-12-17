@@ -1196,6 +1196,12 @@ main() {
 	if [[ "${AGENT_INSTALL_APT_ONLY:-0}" == "1" ]]; then
 		log "=== ${SCRIPT_NAME} apt-only sync (AGENT_INSTALL_APT_ONLY=1, rev=${SCRIPT_REV}) ==="
 		install_apt_packages
+		# podman (just installed above) rejects short image names like
+		# `nginx:alpine` / `postgres:16` used by the EdgeMart compose build unless
+		# docker.io is a configured unqualified-search registry. The full install
+		# path sets this up; do it here too so apt-only hosts (e.g. WSL via
+		# install-wsl.sh) can build/pull the demo images. Idempotent + stamped.
+		setup_podman_unqualified_search_registries
 		disable_conflicting_mosquitto_apparmor
 		allow_podman_signals_in_pasta_apparmor
 		ensure_gpu_benchmark_payload_if_needed || log "GPU offline bundle: WARN benchmark payload staging failed (Tier 0 baseline may be unavailable)"
