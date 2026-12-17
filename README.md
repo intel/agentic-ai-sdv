@@ -1,222 +1,197 @@
-# AI Agentic SDV
+# Local models and Hermes on an Intel GPU
 
-An evaluation stack for running an **agentic AI assistant on the Intel platform, fully on-prem**.
-Its core is **local LLM inference plus agentic orchestration**: models served on-device on the
-Intel platform, with agent and tool orchestration layered on top via the
-[Hermes Gateway](https://github.com/nousresearch/hermes-agent). Around that core it adds a
-benchmark harness to validate performance and a sample demo application (an agent-integrated
-point-of-sale system) that shows the whole thing working end to end.
+Serve an open LLM **locally on an Intel GPU** and talk to it through an agent — no cloud
+provider, no API keys. This repo gets you from a bare Intel machine to:
 
-Everything is wired together by one orchestrator, **`install.sh`**, but each piece also works
-standalone — use as much or as little of the stack as you need.
+1. **A local model server** — an open model running on your Intel GPU (Arc Pro, Battlemage,
+   etc.), exposed as an OpenAI-compatible API on `localhost`.
+2. **An agent on top of it** — vanilla [Hermes](https://github.com/nousresearch/hermes-agent)
+   pointed at that local endpoint, so you can chat and let it call tools, all against your own
+   hardware.
 
-> [!WARNING]
-> **DEMO AND EVALUATION ONLY — NOT FOR PRODUCTION USE.** This repository is a reference
-> demonstration, not a production-ready retail, point-of-sale, payment, or AI system. Do not
-> connect it to live business or payment systems, deploy it for real operations, or use real
-> customer, payment, or other sensitive data or credentials. Run it in an isolated test
-> environment with synthetic data, keep its UI and APIs off public networks, and review and
-> verify agent-generated responses and actions. Local inference alone does not guarantee
+Everything else here — a benchmark harness and a sample point-of-sale app (EdgeMart) — is
+optional and builds on those two pieces. Use as much or as little of the stack as you want; one
+orchestrator (**`install.sh`**) ties it together, but each part also runs standalone.
+
+> [!NOTE]
+> **Run this on an isolated test machine.** Local inference, the Hermes gateway, and the sample
+> app all listen on unauthenticated plaintext HTTP on `127.0.0.1`. Host setup installs system
+> packages and persistently disables the Mosquitto AppArmor profile. Use a disposable VM or
+> dedicated demo host with synthetic data, not a shared or production system, and review
+> agent-generated responses before acting on them. Local inference alone does not guarantee
 > security, privacy, or correctness.
 
-## Components
+## Hardware requirements
 
-| Dir | What it is |
-|---|---|
-| [`01-host-installer`](01-host-installer/) | Host provisioning for **Ubuntu 24.04+ (26.04 LTS recommended)** on the Intel platform (Arc Pro, Battlemage, etc.) — installs `intel-omix` + Podman, and installs vanilla Hermes pointed at your local model. |
-| [`02-local-inferencing`](02-local-inferencing/) | **Core inference layer.** Runs [Intel llm-scaler-vllm](https://github.com/intel/llm-scaler) in a container on the Intel platform (Arc XPU), serving an OpenAI-compatible API. Models are declared once in `deploy.conf` and switched with one command. Ships a parallel **OVMS** ([OpenVINO Model Server](https://github.com/openvinotoolkit/model_server)) stack (`deploy-ovms.sh`) with the same command surface, for big models that OOM under vLLM's online quantization — it serves pre-converted OpenVINO INT4/INT8 IR instead. |
-| Hermes Gateway | **Core agentic layer.** Vanilla [Hermes](https://github.com/nousresearch/hermes-agent) pointed at the local inference endpoint, adding agent reasoning and MCP tool calling on top — installed and wired up by `01-host-installer` / `install.sh`. |
-| [`03-benchmarking`](03-benchmarking/) | Self-contained benchmark harness: availability, latency (TTFT / tok/s), throughput under concurrency, CPU/GPU utilization and power, plus an agent-level end-to-end benchmark through the Hermes gateway. |
-| [`06-demo-retailer`](06-demo-retailer/) | **EdgeMart** — a sample Point-of-Sale demo (Grocery + Café experiences) with a 3D floor simulator, an MCP server exposing POS data to an LLM agent, and an **Agent Chat** UI backed by the Hermes gateway. |
+The model runs on an **Intel GPU** — an **integrated Core Ultra Arc iGPU is enough**, a discrete
+Arc card is not required. On an iGPU the model weights and KV cache live in **shared system RAM**,
+so RAM is effectively your VRAM and is the main thing that gates which model you can run.
 
-Each of the above has its own README with full detail; this file covers how they fit together
-and how to bring the whole stack up.
+| | Minimum (iGPU) | Recommended |
+|---|---|---|
+| GPU | Core Ultra Arc **iGPU**, Xe2 or newer (Lunar Lake / Arrow Lake / Panther Lake class) | Memory-rich Core Ultra iGPU, or a discrete Intel Arc (Arc B-series / Arc Pro B60/B70, ~24 GB VRAM) |
+| System RAM | **32 GB** | **48-64 GB** |
+| Free disk | ~15 GB | ~40 GB |
+| Model | **Default** `qwen3.5-4b-int4` — smallest Hermes-ready 64K profile (~2.5 GB INT4, native 262K context): `./install.sh agent setup` | `qwen3.6-35b-a3b-int4` — 35B-A3B MoE (~20 GB INT4, higher quality at ~3B-active speed): `./install.sh agent setup --model qwen3.6-35b-a3b-int4` |
 
-## How it fits together
+Both tiers keep **OVMS** as the default backend. The default model is reverse-derived from the
+hardware: the smallest model OVMS can serve that still clears Hermes' **>=64K context** requirement
+is **Qwen3.5-4B** (262K native window, so no RoPE extension — the same model this repo already runs
+as its SGLang agent default). In INT4 it is only ~2.5 GB, so on a 32 GB iGPU it leaves ample room
+for the KV cache, the Hermes gateway, and even the EdgeMart demo; a bare agent with short contexts
+fits in ~16 GB. The **35B-A3B MoE** upgrade trades that headroom for much higher quality at
+~3B-active speed, so it wants a memory-rich host (48-64 GB).
 
-![Architecture diagram: 01-host-installer provisions the host; 06-demo-retailer's Agent Chat UI and MCP servers talk to the Agent Gateway (Hermes), which serves inference from 02-local-inferencing's model engine (vLLM or OVMS) and LLM weights; 03-benchmarking validates the stack across three tiers.](architecture-diagram.png)
+OS/driver baseline (both tiers): Ubuntu 24.04 LTS (26.04 recommended), `/dev/dri` present,
+Podman/Docker (installed by `host setup`). **Meteor Lake** (Core Ultra Series 1, older Xe-LPG
+iGPU) may boot but is **unvalidated**; `--vllm` / `--sglang` are alternative backends.
 
-Everything runs on the **Intel platform**, on-prem. `01-host-installer` gets a bare Intel
-machine ready, and `02-local-inferencing` then serves a large language model directly on that
-hardware. This private, on-device model serving is the foundation the rest of the stack builds
-on — model inference runs locally on the host. This does not by itself guarantee security or
-privacy; follow the demo-only guidance above.
+## Quick start
 
-On top of the model sits the **Agent Gateway (Hermes)**, which turns raw model serving into an
-assistant that can reason and call tools. Together, local inference and this agentic layer are
-the heart of the project: an AI assistant demonstrated on your own Intel hardware.
-
-The other two pieces put that core to use. `03-benchmarking` measures how well it performs —
-from hardware health to inference speed to full agent conversations. `06-demo-retailer`
-(**EdgeMart**) is a ready-made example application: a retail point-of-sale experience where the
-on-device agent answers questions and acts on simulated store data — a showcase of what the stack
-makes possible, not something you need in order to run it.
-
-Inference backends include vLLM, **OVMS**, **llama.cpp Vulkan**, and
-**SGLang on Intel XPU**. `install.sh` defaults to **OVMS**; pass `--vllm` to
-use vLLM. SGLang is opt-in and uses the
-[official upstream XPU container](https://docs.sglang.io/docs/hardware-platforms/xpu.md),
-not a community build.
-
-### SGLang on Intel XPU
-
-The parallel `02-local-inferencing/deploy-sglang.sh` stack provides the same
-`pull`, `up`, `down`, `status`, and `logs` commands as the other backends.
-It targets Intel Arc B-Series / Arc Pro B-Series with upstream SGLang's
-`intel_xpu` attention backend and SYCL kernels. Other Intel GPU generations
-and Gaudi/HPU are not claimed supported by this integration.
+Run everything as your **normal user**; the installer asks for `sudo` only when it needs to
+install system packages.
 
 ```bash
-# Lightweight inference smoke test; does not reconfigure Hermes.
-./install.sh inference --sglang pull sglang-qwen3-0.6b
-./install.sh inference --sglang up sglang-qwen3-0.6b
-./install.sh inference --sglang status
-./install.sh inference --sglang down sglang-qwen3-0.6b
+git clone <this-repo-url>
+cd intel-agentic-ai-harness
+chmod +x install.sh
 
-# Full agent setup, using a separate native long-context model profile.
-./install.sh agent setup --backend sglang
+./install.sh doctor        # read-only: docker/podman, GPU, Hermes pin
+./install.sh host setup    # one-time host prep (Intel GPU stack + podman); prompts for sudo
+# A reboot is recommended after the first GPU driver install, then:
+./install.sh agent setup   # pull + serve the default model, wire Hermes to it
+hermes                     # start chatting against your local model
 ```
 
-The agent default is `sglang-qwen3.5-4b` on port **8301**, configured for
-65536 tokens and tool/reasoning parsers. The small smoke-test profile uses
-port **8300** and is inference-only: it does not meet Hermes' 64K context
-requirement. SGLang does not stop vLLM, OVMS, or llama.cpp containers; ensure
-enough GPU memory is available before starting it alongside another backend.
-See the [SGLang configuration and hardware notes](02-local-inferencing/README.md#sglang-intel-xpu-alternative).
+That's it — `hermes` now runs against a model on your own GPU.
 
-## Getting Started
+**What `agent setup` produced:**
 
-### Choose an isolated demo host
+- The default model (`qwen3.5-4b-int4`) served via **OVMS** on port **8102** (OpenAI API
+  under `/v3`). It's the smallest model that still clears Hermes' 64K-context requirement, so the
+  whole stack runs on a 32 GB iGPU — see [Hardware requirements](#hardware-requirements).
+- Hermes already configured to use it — check with:
 
-- Use a **disposable VM or dedicated demo host**, not a shared or production
-  system. Host setup persistently disables Mosquitto AppArmor, even in
-  package-only mode; don't run it where a host broker relies on that profile.
-- Services use plaintext HTTP, anonymous unencrypted MQTT/WebSockets, and
-  unauthenticated inference. Use synthetic data, unique credentials, restrict
-  `06-demo-retailer/.env` (e.g. `chmod 600`), and verify loopback listeners.
-  Other local users/processes can still access loopback.
-- Vision frames go to `VISION_MODEL_URL`; non-loopback endpoints and redirects
-  aren't blocked. Use synthetic frames and trusted local inference.
+  ```bash
+  ./install.sh status                   # host + model server + gateway
+  hermes config get model.base_url      # -> http://localhost:8102/v3
+  ```
+
+- Want higher quality and have the RAM (48-64 GB)? Switch to the 35B-A3B MoE:
+  `./install.sh agent setup --model qwen3.6-35b-a3b-int4`. Other model names come from the
+  backend's config file, e.g. [`02-local-inferencing/deploy-ovms.conf`](02-local-inferencing/deploy-ovms.conf).
+
+`agent setup` starts the inference server and the Hermes gateway only — it does **not** launch
+the sample UI. (The sample store tools it registers become useful once the EdgeMart stack is up;
+see [Sample app](#sample-app-edgemart).) To bring up host + agent + the EdgeMart demo in one shot
+instead, run `./install.sh` with no arguments.
 
 ### Prerequisites
 
 - Ubuntu 24.04 LTS minimum; **26.04 LTS recommended**
-  - The GPU offline bundle’s **`.deb` installer** runs only on 24.04.3/24.04.4; on **26.04+** host setup still **stages** the benchmark tree at `/opt/intel/multi-arc-bmg-offline-installer` and uses online **`intel-omix`** for drivers (Tier 0: `./benchmark.sh baseline`)
-- An Intel GPU (Arc Pro, Battlemage, or other `xe`/`i915` device) with `/dev/dri` available
-- `sudo` access for the one-time host setup step (you stay a normal user; the script invokes `sudo` when it needs to install system packages)
+- An Intel GPU with `/dev/dri` available — a Core Ultra Arc iGPU is enough; see
+  [Hardware requirements](#hardware-requirements) for the RAM/model tiers
+- A normal user with `sudo` access for the one-time `host setup` (the script invokes `sudo`
+  itself when it installs packages)
 - Docker or Podman (installed for you by `host setup` if missing)
-- `export HF_TOKEN=hf_...` before the first model pull **only for gated models** (e.g. `google/gemma-*`); the default `qwen3.6-35b-a3b` needs no token
-- Hermes is installed at a **pinned release** ([`01-host-installer/hermes-pinned.version`](01-host-installer/hermes-pinned.version)); `./install.sh doctor` shows whether your machine matches that tag
+- `export HF_TOKEN=hf_...` before the first model pull **only for gated models** (e.g.
+  `google/gemma-*`); the default model needs no token
+- Hermes installs at a **pinned release**
+  ([`01-host-installer/hermes-pinned.version`](01-host-installer/hermes-pinned.version));
+  `./install.sh doctor` shows whether your machine matches that tag
 
-### 1. Clone and run (recommended)
+### Just the model server (no agent)
 
-Run as your **normal user**; the installer requests `sudo` only when needed.
-
-```bash
-git clone <this-repo-url>
-cd frameworks.ai.agentic-ai-sdv
-chmod +x install.sh
-
-./install.sh doctor       # optional: docker/podman, GPU, Hermes pin
-./install.sh              # full bootstrap; prompts for sudo password only if host setup is needed
-```
-
-`./install.sh` runs an **idempotent bootstrap**: installs the Intel GPU/Podman host stack when missing, then brings up inference, the Hermes gateway, and the demo UI. Running the script is treated as consent, so host setup proceeds automatically (after a warning) without an extra confirmation prompt. It **defaults to OVMS** (override with `--vllm` or `--sglang`). Safe to re-run on an already-provisioned machine (already-prepared hosts usually skip host setup and may not ask for `sudo` at all).
-
-The demo is local-only: open `http://localhost:8088` on the demo host.
-Hermes, inference and published demo ports bind to `127.0.0.1`, not the LAN.
-The Linux backend/frontend containers use host networking with explicit
-loopback listeners. See [loopback-only networking](06-demo-retailer/README.md#loopback-only-networking)
-for existing-install migration, verification and the optional voice-service caveat.
-
-A **reboot is recommended** after the first host setup; then run `./install.sh` again.
-
-### 2. Manual steps (optional)
-
-Host check only:
+Want only the OpenAI-compatible endpoint, without Hermes? Drive the inference layer directly:
 
 ```bash
-./install.sh host check   # read-only: OS version, Intel GPU, /dev/dri
+./install.sh inference up qwen3.5-4b-int4           # pull if needed + serve (exclusive GPU use)
+curl http://localhost:8102/v1/config               # OVMS readiness check
+./install.sh inference status                      # container state + readiness per model
 ```
 
-Host setup only (same pattern — your user; `sudo` is invoked inside the script):
+The full model registry, ports, and tuning live in
+[`02-local-inferencing/README.md`](02-local-inferencing/README.md).
+
+## Pick a backend
+
+The model server defaults to **OVMS** ([OpenVINO Model Server](https://github.com/openvinotoolkit/model_server)),
+which serves pre-converted INT4/INT8 OpenVINO IR — no online quantization, and it scales from the
+small default 4B up to big models (like the 35B MoE) that OOM under vLLM. Switch backends with a
+flag on any `agent`/`inference`/`demo` command:
 
 ```bash
-./install.sh host setup
+./install.sh agent setup                # OVMS (default), 4B on port 8102, API /v3
+./install.sh agent setup --vllm         # vLLM, port 8000, API /v1
+./install.sh agent setup --sglang       # SGLang on Intel XPU, port 8301
 ```
 
-Demo without automatic host setup (machine already provisioned):
+For pre-quantized **GGUF** models there's also a **llama.cpp (Vulkan)** stack. Each backend
+exposes the same `pull` / `up` / `down` / `status` / `logs` surface. Backend details, the model
+registry, context-window requirements (Hermes needs ≥64K), and SGLang hardware notes are all in
+[`02-local-inferencing/README.md`](02-local-inferencing/README.md).
+
+## How it fits together
+
+![Architecture diagram: 01-host-installer provisions the host; the Agent Gateway (Hermes) serves inference from 02-local-inferencing's model engine (vLLM or OVMS) and LLM weights; 06-demo-retailer's Agent Chat UI and MCP servers talk to the gateway; 03-benchmarking validates the stack.](architecture-diagram.png)
+
+The two core pieces are the local model and the agent on top of it:
+
+- [`01-host-installer`](01-host-installer/) gets a bare Intel machine ready — installs the Intel
+  GPU stack (`intel-omix`) + Podman, and installs vanilla Hermes.
+- [`02-local-inferencing`](02-local-inferencing/) serves an LLM directly on that GPU as an
+  OpenAI-compatible API (vLLM, OVMS, llama.cpp, or SGLang).
+- **Hermes** sits on top of the model server, turning raw inference into an assistant that can
+  reason and call tools — installed and wired up by `01-host-installer` / `install.sh`.
+
+The remaining pieces are side paths that build on that core:
+
+- [`03-benchmarking`](03-benchmarking/) measures how the stack performs (see
+  [Measure it](#measure-it)).
+- [`06-demo-retailer`](06-demo-retailer/) is **EdgeMart**, a sample app that puts the agent to
+  work on simulated store data (see [Sample app](#sample-app-edgemart)).
+
+Each directory has its own README with full detail.
+
+## Day-to-day commands
 
 ```bash
-./install.sh demo setup --model qwen3.6-35b-a3b
+./install.sh inference up qwen3-8b     # switch active model (exclusive GPU use); re-run agent setup to re-route
+./install.sh status                    # aggregate host + agent + demo status
+./install.sh agent down                # stop the Hermes gateway (model server left running)
+./install.sh --dry-run agent setup     # preview actions without executing them
 ```
 
-That path uses OVMS by default (same as bootstrap without host setup). Pass `--vllm` to use vLLM.
+Run `./install.sh --help` or `./install.sh <stage> --help` (e.g. `./install.sh agent --help`) for
+the full command reference.
 
-Open the frontend URL printed at the end, switch to the **Agent Chat** tab, and try a prompt.
+## Measure it
 
-### 3. Agent layer only (inference + gateway, no demo UI)
-
-```bash
-./install.sh agent setup --model gemma4-e4b
-./install.sh status
-```
-
-### Alternative: OVMS for big models that won't fit vLLM
-
-Some models OOM under vLLM's **online** quantization — the 35B MoE (`Qwen3.6-35B-A3B`),
-for example, exceeds a single low-VRAM GPU while quantizing to `sym_int4` at load time.
-The OVMS stack sidesteps this by serving **pre-converted OpenVINO INT4/INT8 IR** (no
-online-quant memory spike), pulled straight from the Hugging Face `OpenVINO/` collection.
-
-`install.sh` uses OVMS unless you pass `--vllm` or `--backend vllm`. The default
-OVMS model is `qwen3.6-35b-a3b-int4`:
-
-```bash
-./install.sh agent setup                              # OVMS (default)
-./install.sh agent setup --model qwen3.6-35b-a3b-int4
-./install.sh demo setup                               # agent + EdgeMart on OVMS
-hermes config get model.base_url                       # -> http://localhost:8100/v3
-./install.sh agent setup --vllm                       # opt into vLLM (port 8000, /v1)
-```
-
-Or drive `02-local-inferencing/` directly, with the same `pull` / `up` / `down` /
-`status` surface as vLLM:
-
-```bash
-cd 02-local-inferencing
-./deploy-ovms.sh pull qwen3.6-35b-a3b-int4   # download the 35B MoE INT4 IR (~20 GB, public)
-./deploy-ovms.sh up   qwen3.6-35b-a3b-int4   # serve it on port 8100
-./deploy-ovms.sh status                      # wait for ready(AVAILABLE)
-```
-
-OVMS serves on port **8100** and exposes chat under **`/v3`** (vs vLLM's `/v1`), with
-readiness on `/v1/config`. The `inference` stage uses OVMS by default
-(`./install.sh inference status`). See
-[02-local-inferencing/README.md](02-local-inferencing/README.md#openvino-model-server-ovms-alternative)
-for the full model registry, tuning, and API details.
-
-### 4. Benchmark it
+A self-contained benchmark harness covers availability, latency (TTFT / tok/s), throughput under
+concurrency, and an agent-level end-to-end benchmark through the Hermes gateway.
 
 ```bash
 ./benchmark.sh setup                                         # create venv, install deps
 BENCH_BASE_URL=http://localhost:8000/v1 BENCH_MODEL=qwen3.6-35b-a3b \
-  ./benchmark.sh run                                         # Tier 1: single-model perf
-./benchmark.sh agent --config agent_bench.yaml                # Tier 2: agent E2E via the gateway
+  ./benchmark.sh run                                         # single-model perf
 ```
 
-### Useful day-to-day commands
+See [`03-benchmarking/README.md`](03-benchmarking/README.md) for the full tier breakdown and the
+agent E2E benchmark.
+
+## Sample app (EdgeMart)
+
+**EdgeMart** is a sample Point-of-Sale demo (Grocery + Café experiences) with a 3D floor
+simulator, an MCP server exposing POS data to the LLM agent, and an **Agent Chat** UI backed by
+the Hermes gateway — a ready-made example of the local agent acting on simulated store data.
 
 ```bash
-./install.sh inference up qwen3-8b     # switch active model (exclusive GPU use)
-./install.sh status                    # aggregate host + agent + demo status
-./install.sh demo logs backend         # follow logs for one service
-./install.sh demo down                 # stop the demo stack
-./install.sh --dry-run demo setup      # preview actions without executing them
+./install.sh demo setup     # agent + EdgeMart stack; then open http://localhost:8088 (Agent Chat tab)
 ```
 
-Run `./install.sh --help` or `./install.sh <stage> --help` (e.g. `./install.sh demo --help`) for the full
-command reference.
+It's a demonstration, not a real POS — keep its MQTT, vision, and UI endpoints on loopback and use
+synthetic data only. Full setup, networking, and the loopback-only notes are in
+[`06-demo-retailer/README.md`](06-demo-retailer/README.md).
 
 ## Repo layout notes
 

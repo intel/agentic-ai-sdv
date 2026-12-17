@@ -111,7 +111,7 @@ trap restore_repo_ownership EXIT
 #   OVMS: 02-local-inferencing/deploy-ovms.conf
 #   SGLang: 02-local-inferencing/deploy-sglang.conf
 DEFAULT_MODEL="qwen3.6-35b-a3b"
-DEFAULT_MODEL_OVMS="qwen3.6-35b-a3b-int4"
+DEFAULT_MODEL_OVMS="qwen3.5-4b-int4"
 DEFAULT_MODEL_SGLANG="sglang-qwen3.5-4b"
 
 # Inference backend: OVMS (default) or vLLM. Opt into vLLM with
@@ -363,7 +363,7 @@ Actions:
   setup [OPTIONS] Point Hermes at the model, pull+start it, start gateway
                   Options:
                     --model NAME       Model from the backend's config file
-                                       (default: qwen3.6-35b-a3b-int4 for OVMS,
+                                       (default: qwen3.5-4b-int4 for OVMS,
                                         qwen3.6-35b-a3b for vLLM,
                                         sglang-qwen3.5-4b for SGLang)
                     --backend vllm|ovms|sglang  Force inference backend
