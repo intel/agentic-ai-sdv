@@ -51,6 +51,8 @@ cmd_up() {
     elif [[ "${DRY_RUN:-0}" != "1" ]] && demo_stack_healthy; then
         echo "==> EdgeMart stack already healthy — reusing running containers"
         echo "==> (Set REBUILD_DEMO=Y to rebuild from current source.)"
+        # Still re-sync role password: volume may predate a regenerated .env.
+        sync_postgres_role_password || true
         return 0
     fi
 
@@ -73,6 +75,9 @@ cmd_up() {
         ( cd "$DIR" && $base up --build -d --force-recreate "$@" )
     fi
     demo_prune_dangling_images
+    # Volume may have been created with an older POSTGRES_PASSWORD; align role
+    # to current .env so Hermes MCP TCP auth matches.
+    sync_postgres_role_password || true
 }
 
 cmd_down() {

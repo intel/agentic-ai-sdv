@@ -298,6 +298,39 @@ gateway_stop() {
 }
 
 # ---------------------------------------------------------------------------
+# Postgres role password sync.
+# POSTGRES_PASSWORD is applied only on first volume init. Redeploy / regenerated
+# .env DB_PASSWORD leaves the role stale → Hermes MCP "password authentication
+# failed for user demo" while the UI still looks fine (health doesn't hit DB).
+# ---------------------------------------------------------------------------
+sync_postgres_role_password() {
+    local env_file="$STACK_ROOT_DIR/.env" db_password=""
+    [[ "${DRY_RUN:-0}" == "1" ]] && return 0
+    if ! docker inspect pos-postgres --format '{{.State.Running}}' 2>/dev/null | grep -qx true; then
+        return 0
+    fi
+    if [[ -n "${DB_PASSWORD:-}" ]]; then
+        db_password="$DB_PASSWORD"
+    elif [[ -f "$env_file" ]]; then
+        db_password="$(sed -n 's/^DB_PASSWORD=//p' "$env_file" | head -n1)"
+    fi
+    if [[ -z "$db_password" ]]; then
+        log_warn "sync_postgres_role_password: no DB_PASSWORD — skipping"
+        return 0
+    fi
+    # Quote for SQL: double any single quotes in the password.
+    local sql_pw="${db_password//\'/\'\'}"
+    if docker exec pos-postgres \
+        psql -U demo -d postgres -v ON_ERROR_STOP=1 \
+        -c "ALTER USER demo WITH PASSWORD '${sql_pw}';" >/dev/null 2>&1; then
+        log_info "Synced Postgres role password for user 'demo' to match .env"
+    else
+        log_warn "Could not ALTER USER demo — MCP may still fail auth until Postgres is reachable"
+        return 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # MCP registration + gateway reload — the shared helper both deploy.sh and
 # install.sh's agent stage call. register-mcp-servers.sh owns all tool/db
 # defaults and signals via exit code whether anything changed:
@@ -309,6 +342,7 @@ gateway_stop() {
 mcp_register_and_reload() {
     local dry_flag="" rc=0
     [[ "${DRY_RUN:-0}" == "1" ]] && dry_flag="--dry-run"
+    sync_postgres_role_password || true
     HERMES_CONFIG="$HERMES_CONFIG" \
         bash "$STACK_ROOT_DIR/register-mcp-servers.sh" ${dry_flag:+$dry_flag} || rc=$?
     case "$rc" in
