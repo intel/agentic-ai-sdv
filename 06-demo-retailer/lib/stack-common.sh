@@ -91,14 +91,11 @@ demo_frontend_host_port() {
 }
 
 demo_loopback_configured() {
-    local name bindings
-    for name in pos-backend pos-frontend; do
+    # All demo containers use host networking and bind services to 127.0.0.1
+    # themselves (no compose port-publish / bridge — avoids WSL nft failures).
+    local name
+    for name in pos-backend pos-frontend pos-postgres pos-mqtt; do
         [[ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$name" 2>/dev/null)" == host ]] || return 1
-    done
-    for name in pos-postgres pos-mqtt; do
-        bindings="$(docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{println .HostIp}}{{end}}{{end}}' "$name" 2>/dev/null)" || return 1
-        [[ -n "$bindings" ]] || return 1
-        [[ "$(printf '%s\n' "$bindings" | sort -u)" == 127.0.0.1 ]] || return 1
     done
 }
 
@@ -229,6 +226,10 @@ ensure_demo_env() {
     # it only confused the health check.
     sed -i '/^FRONTEND_PORT=/d' "$env_file"
     _set_demo_env_var DB_PASSWORD "$db_password"
+    # Host-networked mosquitto.conf listens on 1884; keep .env aligned.
+    if ! grep -q '^MQTT_HOST_PORT=' "$env_file" 2>/dev/null; then
+        _set_demo_env_var MQTT_HOST_PORT 1884
+    fi
     # ~/.hermes/.env owns API_SERVER_KEY; keep EdgeMart in sync on every run.
     local key
     key="$(sed -n 's/^API_SERVER_KEY=//p' "$HERMES_ENV" | head -n1)"

@@ -490,8 +490,8 @@ docker compose up --build
 |---------|-----------|------|-------------|
 | `frontend` | pos-frontend | **8088** | HTTP Angular UI + nginx reverse proxy (host networking, loopback listener) |
 | `backend` | pos-backend | 3000 | Express API + metrics SSE |
-| `postgres` | pos-postgres | 5432 | Dual databases (pos_grocery, pos_cafe) |
-| `mqtt` | pos-mqtt | 1884, 9001 | MQTT broker (TCP + WebSocket) |
+| `postgres` | pos-postgres | 127.0.0.1:5432 (host net) | Dual databases (pos_grocery, pos_cafe) |
+| `mqtt` | pos-mqtt | 127.0.0.1:1884, 9001 (host net) | MQTT broker (TCP + WebSocket) |
 | `qmmd` | pos-qmmd | 9101 | Intel GPU metrics (Prometheus endpoint) |
 
 Open http://localhost:8088 after startup.
@@ -505,8 +505,9 @@ loopback-only Hermes gateway, inference server, PostgreSQL and MQTT ports
 without exposing those services to the LAN. Host networking removes network
 namespace isolation for backend/frontend; it is not an additional sandbox.
 PostgreSQL and MQTT retain container networking, with published ports bound
-only to `127.0.0.1`. MQTT uses host port **1884** by default (container port
-1883); setting `MQTT_HOST_PORT=1883` still binds only to loopback.
+only to `127.0.0.1`. All four services use **host networking** (no compose bridge /
+nft) and bind on loopback themselves. MQTT listens on **1884** (`mosquitto.conf`;
+keep `MQTT_HOST_PORT=1884` in sync).
 
 The inference launchers publish vLLM, OVMS and llama.cpp ports only on
 `127.0.0.1`; an inference process listening on `0.0.0.0` inside its separate

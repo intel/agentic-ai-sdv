@@ -198,9 +198,9 @@ INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less
   runtime (`/usr/lib/wsl`) into the container. `/dev/dri` is optional on WSL (often missing on
   fresh installs) — compute goes through `/dev/dxg`, not the bare-metal DRM node. No flags
   needed; `OVMS_WSL_GPU=0` opts out.
-- **Podman compose / nft on WSL.** EdgeMart’s bridge network needs netavark; WSL often fails
-  applying nft rulesets. `install-wsl.sh` sets `firewall_driver = "none"` in
-  `~/.config/containers/containers.conf` (safe for loopback-published ports).
+- **Podman compose / nft on WSL.** EdgeMart postgres/mqtt use **host networking** (no
+  compose bridge). As a belt-and-suspenders fallback, `install-wsl.sh` still sets
+  `firewall_driver = "none"` in `~/.config/containers/containers.conf`.
 - **OVMS + Phi-4-mini INT8 by default (on purpose).** WSL targets everyday ~16 GB laptops, so
   setup picks `phi4-mini-int8` instead of the bare-metal Qwen VLM — see
   [Hardware requirements](#hardware-requirements) for why. Phi still runs Hermes agent work

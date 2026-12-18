@@ -70,7 +70,7 @@ test('setup preserves supplied credentials and is idempotent', (t) => {
   });
   assert.equal(result.status, 0, result.stderr);
   const env = fs.readFileSync(path.join(root, '.env'), 'utf8');
-  assert.equal(env, `DB_PASSWORD=${database}\nHERMES_API_KEY=${key}\n`);
+  assert.equal(env, `DB_PASSWORD=${database}\nMQTT_HOST_PORT=1884\nHERMES_API_KEY=${key}\n`);
   assert.match(fs.readFileSync(hermesEnv, 'utf8'), /^API_SERVER_ENABLED=true$/m);
   assert.match(fs.readFileSync(hermesEnv, 'utf8'), /^API_SERVER_HOST=127\.0\.0\.1$/m);
   assert.equal(fs.readFileSync(hermesEnv, 'utf8').split('\n')[0], `API_SERVER_KEY=${key}`);
@@ -108,28 +108,23 @@ test('setup migrates old bridge-host URLs without changing ports or unrelated se
   assert.match(env, /^UNRELATED_URL=http:\/\/host\.docker\.internal:9000$/m);
 });
 
-test('loopback reuse check rejects old network modes and wildcard publications', () => {
-  for (const [mode, binding, expected] of [
-    ['bridge', '127.0.0.1', 1],
-    ['host', '0.0.0.0', 1],
-    ['host', '::', 1],
-    ['host', '', 1],
-    ['host', '127.0.0.1\n0.0.0.0', 1],
-    ['host', '127.0.0.1', 0],
+test('loopback reuse check requires host networking for all demo containers', () => {
+  for (const [mode, expected] of [
+    ['bridge', 1],
+    ['host', 0],
   ]) {
     const result = spawnSync('bash', ['-c', `
       source "$STACK_SCRIPT"
       docker() {
         case "$3" in
           *NetworkMode*) printf '%s\\n' "$TEST_MODE" ;;
-          *PortBindings*) printf '%s\\n' "$TEST_BINDING" ;;
           *) return 2 ;;
         esac
       }
       demo_loopback_configured
     `], {
       encoding: 'utf8',
-      env: { ...process.env, STACK_SCRIPT: stackScript, TEST_MODE: mode, TEST_BINDING: binding },
+      env: { ...process.env, STACK_SCRIPT: stackScript, TEST_MODE: mode },
     });
     assert.equal(result.status, expected, result.stderr);
   }
@@ -216,11 +211,14 @@ test('backend listens only on IPv4 loopback', async (t) => {
 
 test('Compose and Nginx keep demo services inside the host boundary', () => {
   const compose = fs.readFileSync(path.join(demoRoot, 'docker-compose.yml'), 'utf8');
-  assert.equal((compose.match(/^\s+network_mode: host$/gm) || []).length, 2);
-  const publications = [...compose.matchAll(/^\s+- "([^"]+:\d+)"$/gm)].map((match) => match[1]);
-  assert.equal(publications.length, 3);
-  for (const publication of publications) assert.ok(publication.startsWith('127.0.0.1:'));
+  // postgres, backend, frontend, mqtt — all host-networked (no compose bridge/nft).
+  assert.equal((compose.match(/^\s+network_mode: host$/gm) || []).length, 4);
+  assert.doesNotMatch(compose, /^\s+ports:\s*$/m);
+  assert.match(compose, /listen_addresses=127\.0\.0\.1/);
   assert.doesNotMatch(compose, /host\.docker\.internal/);
+  const mosquitto = fs.readFileSync(path.join(demoRoot, 'mosquitto.conf'), 'utf8');
+  assert.match(mosquitto, /listener 1884 127\.0\.0\.1/);
+  assert.match(mosquitto, /listener 9001 127\.0\.0\.1/);
   const nginx = fs.readFileSync(path.join(demoRoot, 'frontend/nginx.conf'), 'utf8');
   assert.match(nginx, /listen 127\.0\.0\.1:\$\{FRONTEND_HOST_PORT\};/);
   assert.match(nginx, /proxy_pass http:\/\/127\.0\.0\.1:3000;/);

@@ -1,21 +1,24 @@
 services:
   # PostgreSQL Database
+  # Host networking (same as backend/frontend): no compose bridge / netavark /
+  # nft ruleset — critical on WSL where nft apply fails. Listen on loopback only.
   postgres:
     image: postgres:16-alpine
     container_name: pos-postgres
     restart: unless-stopped
+    network_mode: host
     environment:
       POSTGRES_USER: demo
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or the environment}
-    ports:
-      - "127.0.0.1:5432:5432"
+    # Host mode ignores `ports:`; bind Postgres to IPv4 loopback explicitly.
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/init-db.sh:/docker-entrypoint-initdb.d/00-init-db.sh
       - ./database/grocery/schema.sql:/docker-entrypoint-initdb.d/grocery-schema.sql
       - ./database/cafe/schema.sql:/docker-entrypoint-initdb.d/cafe-schema.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U demo"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U demo"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -99,16 +102,14 @@ services:
   # crash-looping the broker. Container-level security_opt does NOT prevent that
   # path-based attachment; 01-host-installer/agent-install-omix.sh disables the
   # host profile (apparmor_parser -R + disable symlink) during host setup.
-  # Published on host port 1884 (MQTT_HOST_PORT in .env), not 1883: Ubuntu's
-  # mosquitto package runs a host broker on 127.0.0.1:1883, and binding over it
-  # fails with "rootlessport ... address already in use".
+  # Host networking + mosquitto.conf listen on 127.0.0.1:1884 (not 1883) so we
+  # don't clash with Ubuntu's host mosquitto and don't need a compose bridge.
+  # MQTT_HOST_PORT in .env must stay 1884 to match mosquitto.conf.
   mqtt:
     image: eclipse-mosquitto:2
     container_name: pos-mqtt
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:${MQTT_HOST_PORT:-1884}:1883"
-      - "127.0.0.1:9001:9001"
+    network_mode: host
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
       - mqtt_data:/mosquitto/data

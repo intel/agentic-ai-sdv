@@ -52,7 +52,7 @@ if [[ -z "${MQTT_HOST_PORT:-}" ]]; then
     MQTT_HOST_PORT="$(sed -n 's/^MQTT_HOST_PORT=//p' "$DEMO_DIR/.env" 2>/dev/null | head -n1)"
 fi
 MQTT_HOST_PORT="${MQTT_HOST_PORT:-1884}"
-MQTT_BROKER_URL="${MQTT_BROKER_URL:-mqtt://localhost:$MQTT_HOST_PORT}"
+MQTT_BROKER_URL="${MQTT_BROKER_URL:-mqtt://127.0.0.1:$MQTT_HOST_PORT}"
 CAFE_TABLE_COUNT="${CAFE_TABLE_COUNT:-15}"
 # get_table_snapshot analyzes the table image inside this process, so the
 # vision wiring has to be registered alongside the server. install.sh resolves
