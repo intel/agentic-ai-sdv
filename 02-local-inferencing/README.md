@@ -957,7 +957,8 @@ Key knobs:
 | `OVMS_TARGET_DEVICE` | `GPU` | OpenVINO device: `GPU`, `CPU`, or `NPU` |
 | `OVMS_MODEL_REPO_ROOT` | `$HOME/models/ovms` | Persistent IR cache / model repository root |
 | `OVMS_TASK` | `text_generation` | OVMS generative task |
-| `OVMS_TOOL_PARSER` | *(unset)* | Enable OpenAI tool-calling parsing, e.g. `qwen3coder` |
+| `OVMS_TOOL_PARSER` | *(unset)* | Enable OpenAI tool-calling parsing, e.g. `qwen3coder`, `phi4` |
+| `OVMS_ENABLE_TOOL_GUIDED_GENERATION` | *(unset)* | `true` → `--enable_tool_guided_generation true` (requires a tool parser; helps Phi emit real `tool_calls`) |
 | `OVMS_REASONING_PARSER` | *(unset)* | Enable reasoning parsing, e.g. `qwen3` |
 | `OVMS_MAX_NUM_BATCHED_TOKENS` | *(unset)* | Cap batched tokens (memory/throughput tuning) |
 | `OVMS_MAX_NUM_SEQS` | *(unset)* | Max concurrent sequences |

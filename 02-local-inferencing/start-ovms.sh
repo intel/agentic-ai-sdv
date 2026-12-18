@@ -60,6 +60,10 @@ OVMS_TASK="${OVMS_TASK:-text_generation}"
 # for models that support them (e.g. Qwen3: qwen3coder / qwen3).
 OVMS_TOOL_PARSER="${OVMS_TOOL_PARSER:-}"
 OVMS_REASONING_PARSER="${OVMS_REASONING_PARSER:-}"
+# When true/1/yes, pass --enable_tool_guided_generation true (requires a tool
+# parser). Helps smaller models (e.g. Phi-4-mini) emit parseable tool calls
+# instead of free-text "I'll call …" replies Hermes cannot execute.
+OVMS_ENABLE_TOOL_GUIDED_GENERATION="${OVMS_ENABLE_TOOL_GUIDED_GENERATION:-}"
 OVMS_MAX_NUM_BATCHED_TOKENS="${OVMS_MAX_NUM_BATCHED_TOKENS:-}"
 OVMS_MAX_NUM_SEQS="${OVMS_MAX_NUM_SEQS:-}"
 OVMS_CACHE_SIZE="${OVMS_CACHE_SIZE:-}"
@@ -222,6 +226,15 @@ fi
 GEN_ARGS=()
 [ -n "$OVMS_TOOL_PARSER" ]          && GEN_ARGS+=(--tool_parser "$OVMS_TOOL_PARSER")
 [ -n "$OVMS_REASONING_PARSER" ]     && GEN_ARGS+=(--reasoning_parser "$OVMS_REASONING_PARSER")
+case "${OVMS_ENABLE_TOOL_GUIDED_GENERATION,,}" in
+  1|true|yes|on)
+    if [ -z "$OVMS_TOOL_PARSER" ]; then
+      echo "ERROR: OVMS_ENABLE_TOOL_GUIDED_GENERATION requires OVMS_TOOL_PARSER" >&2
+      exit 1
+    fi
+    GEN_ARGS+=(--enable_tool_guided_generation true)
+    ;;
+esac
 [ -n "$OVMS_MAX_NUM_BATCHED_TOKENS" ] && GEN_ARGS+=(--max_num_batched_tokens "$OVMS_MAX_NUM_BATCHED_TOKENS")
 [ -n "$OVMS_MAX_NUM_SEQS" ]         && GEN_ARGS+=(--max_num_seqs "$OVMS_MAX_NUM_SEQS")
 [ -n "$OVMS_CACHE_SIZE" ]           && GEN_ARGS+=(--cache_size "$OVMS_CACHE_SIZE")

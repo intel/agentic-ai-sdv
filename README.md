@@ -200,8 +200,9 @@ INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less
 - **OVMS + Phi-4-mini INT8 by default (on purpose).** WSL targets everyday ~16 GB laptops, so
   setup picks `phi4-mini-int8` instead of the bare-metal Qwen VLM — see
   [Hardware requirements](#hardware-requirements) for why. Phi still runs Hermes agent work
-  (chat, tools, MCP); disable Hermes skills if you see `<SKILL_PRUNED>` noise. EdgeMart
-  multimodal/vision needs bare-metal Qwen. Override with `--model` if needed.
+  (chat, tools, MCP) with `--tool_parser phi4` + tool-guided generation; disable Hermes skills
+  if you see `<SKILL_PRUNED>` noise. Tool quality is weaker than Qwen — EdgeMart multimodal/
+  vision still needs bare-metal Qwen. Override with `--model` if needed.
 
 ### 3. Verify the GPU is live
 
