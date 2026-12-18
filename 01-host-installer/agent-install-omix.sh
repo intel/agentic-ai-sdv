@@ -129,6 +129,12 @@ PACKAGES=(
 	jq
 	yq
 
+	# EdgeMart MCP registration (register-mcp-servers.sh) and local MCP server
+	# entrypoints need a host Node.js. Without these, `deploy.sh mcp` fails with
+	# "node not found" after a clean WSL/uninstall wipe.
+	nodejs
+	npm
+
 	# Keeps `hermes gateway run` alive in a background session (see
 	# 06-demo-retailer/lib/stack-common.sh gateway_up and 03-benchmarking).
 	tmux
