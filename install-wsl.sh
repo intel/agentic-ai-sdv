@@ -62,6 +62,34 @@ else
     sudo apt-get update && sudo apt-get install -y podman podman-docker
 fi
 
+# --- Podman netavark on WSL: disable nft firewall driver ---------------------
+# EdgeMart compose creates a bridge network; netavark then runs `nft` to apply
+# a ruleset. WSL kernels often reject that ("nft did not return successfully")
+# even when nftables is installed. Loopback-published ports (127.0.0.1:5432 etc.)
+# do not need container firewall rules, so firewall_driver=none is the WSL-safe
+# default. Skip with WSL_PODMAN_FIREWALL=keep.
+configure_wsl_podman_firewall() {
+    if [ "${WSL_PODMAN_FIREWALL:-none}" = "keep" ]; then
+        warn "WSL_PODMAN_FIREWALL=keep — not touching containers.conf"
+        return 0
+    fi
+    local conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/containers"
+    local conf="$conf_dir/containers.conf"
+    mkdir -p "$conf_dir"
+    if [ -f "$conf" ] && grep -qE '^[[:space:]]*firewall_driver[[:space:]]*=' "$conf"; then
+        log "Podman containers.conf already sets firewall_driver — leaving as-is ($conf)"
+        return 0
+    fi
+    if [ -f "$conf" ] && grep -qE '^[[:space:]]*\[network\]' "$conf"; then
+        # Insert under existing [network] section.
+        sed -i '/^[[:space:]]*\[network\]/a firewall_driver = "none"' "$conf"
+    else
+        printf '\n[network]\nfirewall_driver = "none"\n' >>"$conf"
+    fi
+    log "Podman: set firewall_driver=none in $conf (WSL nft ruleset workaround)"
+}
+configure_wsl_podman_firewall
+
 # --- Run the normal installer, host stage skipped ---------------------------
 log "Running: INSTALL_SKIP_HOST=1 ./install.sh $*"
 exec env INSTALL_SKIP_HOST=1 ./install.sh "$@"

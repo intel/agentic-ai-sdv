@@ -152,6 +152,10 @@ PACKAGES=(
 	# mqtt on the compose network). A podman "Recommends", so --no-install-
 	# recommends skips it; without it podman warns "aardvark-dns binary not found".
 	aardvark-dns
+	# netavark firewall driver shells out to `nft`. Fresh WSL (esp. Ubuntu 26.04)
+	# often lacks it → compose up fails with "unable to execute nft" / nftables
+	# errors when creating the EdgeMart network for postgres.
+	nftables
 
 	# Host GPU firmware for the kernel xe/i915 driver (GuC/HuC/DMC); required for
 	# the container to reach a working /dev/dri render node.
