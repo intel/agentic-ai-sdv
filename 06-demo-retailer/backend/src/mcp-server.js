@@ -11,7 +11,10 @@ const { Pool } = require('pg');
 const path = require('path');
 const fs = require('fs');
 
-// Load env from backend/.env
+// Env precedence: Hermes MCP registration (process.env) wins. Fall back to the
+// demo-root .env (where install.sh writes DB_PASSWORD), then backend/.env.
+// Do not override vars Hermes already injected.
+require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 if (!process.env.DB_PASSWORD) {
@@ -24,12 +27,19 @@ if (!process.env.DB_PASSWORD) {
 // startup from MCP_DB_NAME.
 const GROCERY_DB_NAME = process.env.GROCERY_DB_NAME || 'pos_grocery';
 const CAFE_DB_NAME = process.env.CAFE_DB_NAME || 'pos_cafe';
-const EDGEMART_API_URL = process.env.EDGEMART_API_URL || 'http://localhost:3000';
+const EDGEMART_API_URL = process.env.EDGEMART_API_URL || 'http://127.0.0.1:3000';
 const EXPERIENCE_CACHE_MS = 2000;
+
+// Compose publishes Postgres on 127.0.0.1 only. Treat bare "localhost" as
+// 127.0.0.1 so dual-stack hosts don't dial ::1 first.
+function resolveDbHost() {
+  const host = (process.env.DB_HOST || '127.0.0.1').trim();
+  return (!host || host === 'localhost') ? '127.0.0.1' : host;
+}
 
 function createPool(database) {
   return new Pool({
-    host: process.env.DB_HOST || 'localhost',
+    host: resolveDbHost(),
     port: parseInt(process.env.DB_PORT || '5432'),
     database,
     user: process.env.DB_USER || 'demo',

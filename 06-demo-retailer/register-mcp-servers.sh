@@ -200,8 +200,11 @@ db_password="$db_secret"
 # the UI's Grocery/Café toggle (it asks the backend which experience is active
 # per tool call). MCP_DB_NAME stays as the fallback for when the backend is
 # unreachable.
+# DB_HOST must be 127.0.0.1 (not localhost): compose publishes Postgres on
+# 127.0.0.1:5432 only. On dual-stack hosts, localhost → ::1 first and MCP
+# can hit a different (or no) Postgres → "password authentication failed".
 register_one "edgemart-pos" "$MCP_SERVER_JS" \
-    "DB_HOST=localhost" "DB_PORT=5432" "MCP_DB_NAME=$MCP_DB_NAME" \
+    "DB_HOST=127.0.0.1" "DB_PORT=5432" "MCP_DB_NAME=$MCP_DB_NAME" \
     "GROCERY_DB_NAME=$GROCERY_DB_NAME" "CAFE_DB_NAME=$CAFE_DB_NAME" \
     "EDGEMART_API_URL=$EDGEMART_API_URL" \
     "DB_USER=demo" "DB_PASSWORD=$db_password" || exit 1
