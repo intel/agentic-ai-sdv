@@ -199,26 +199,34 @@ if ! wait_for_port_free; then
   fi
 fi
 
-# GPU passthrough: expose /dev/dri (device group is handled by OVMS_GROUP_OPTS,
-# set runtime-aware above). CPU target needs no device.
+# GPU passthrough. Bare metal: /dev/dri. WSL2: compute is /dev/dxg + /usr/lib/wsl
+# (libdxcore); /dev/dri is optional and often absent on fresh WSL — do NOT require
+# it or `docker run --device /dev/dri` fails with "stat /dev/dri: no such file".
+# Disable WSL GPU mapping with OVMS_WSL_GPU=0 if it misbehaves.
 DEVICE_OPTS=()
 WSL_GPU_OPTS=()
 if [ "$OVMS_TARGET_DEVICE" != "CPU" ]; then
-  DEVICE_OPTS=(--device /dev/dri)
-  # WSL2: Intel GPU compute runs over /dev/dxg plus the Windows driver store under
-  # /usr/lib/wsl (loaded via libdxcore) — NOT the bare-metal /dev/dri render node,
-  # which under WSL is only the D3D12 graphics node (OpenVINO sees CPU-only without
-  # this). When running under WSL with a dxg device present, also map /dev/dxg and
-  # the WSL runtime so OVMS's OpenVINO can enumerate the virtualized GPU. The pull
-  # step above needs none of this. Disable with OVMS_WSL_GPU=0 if it misbehaves.
-  if [ "${OVMS_WSL_GPU:-auto}" != "0" ] \
-     && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null \
-     && [ -e /dev/dxg ]; then
+  _is_wsl=0
+  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && _is_wsl=1
+  if [ -e /dev/dri ]; then
+    DEVICE_OPTS+=(--device /dev/dri)
+  elif [ "$_is_wsl" -eq 0 ]; then
+    echo "ERROR: /dev/dri is missing; OVMS GPU target needs an Intel DRM device" >&2
+    exit 1
+  fi
+  if [ "${OVMS_WSL_GPU:-auto}" != "0" ] && [ "$_is_wsl" -eq 1 ] && [ -e /dev/dxg ]; then
     DEVICE_OPTS+=(--device /dev/dxg)
     if [ -d /usr/lib/wsl ]; then
       WSL_GPU_OPTS=(-v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib)
-      echo "    WSL detected: mapping /dev/dxg + /usr/lib/wsl for Intel GPU compute"
+      if [ -e /dev/dri ]; then
+        echo "    WSL detected: mapping /dev/dxg + /dev/dri + /usr/lib/wsl for Intel GPU compute"
+      else
+        echo "    WSL detected: mapping /dev/dxg + /usr/lib/wsl (no /dev/dri — OK on this host)"
+      fi
     fi
+  elif [ "$_is_wsl" -eq 1 ] && [ ! -e /dev/dxg ]; then
+    echo "ERROR: WSL GPU requested but /dev/dxg is missing; update Windows Intel Graphics driver and run: wsl --update && wsl --shutdown" >&2
+    exit 1
   fi
 fi
 

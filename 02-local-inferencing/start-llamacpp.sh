@@ -313,14 +313,20 @@ ENV_ARGS=()
 [ -n "${VK_ICD_FILENAMES:-}" ] && ENV_ARGS+=(-e "VK_ICD_FILENAMES=$VK_ICD_FILENAMES")
 [ -n "${GGML_VK_VISIBLE_DEVICES:-}" ] && ENV_ARGS+=(-e "GGML_VK_VISIBLE_DEVICES=$GGML_VK_VISIBLE_DEVICES")
 
-# Device + WSL GPU: always map /dev/dri. Under WSL2 also map /dev/dxg and the
-# Windows driver store (same recipe as start-ovms.sh) so Vulkan/OpenVINO can see
-# the Intel GPU. Opt out with LLAMACPP_WSL_GPU=0. Detection is false on bare metal.
-DEVICE_OPTS=(--device /dev/dri)
+# Device + WSL GPU (same policy as start-ovms.sh): map /dev/dri only if present;
+# under WSL2 map /dev/dxg + /usr/lib/wsl. Fresh WSL often has dxg without dri —
+# requiring /dev/dri breaks docker run. Opt out with LLAMACPP_WSL_GPU=0.
+DEVICE_OPTS=()
 WSL_GPU_OPTS=()
-if [ "${LLAMACPP_WSL_GPU:-auto}" != "0" ] \
-   && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null \
-   && [ -e /dev/dxg ]; then
+_is_wsl=0
+grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && _is_wsl=1
+if [ -e /dev/dri ]; then
+  DEVICE_OPTS+=(--device /dev/dri)
+elif [ "$_is_wsl" -eq 0 ]; then
+  echo "ERROR: /dev/dri is missing; llama.cpp GPU needs an Intel DRM device" >&2
+  exit 1
+fi
+if [ "${LLAMACPP_WSL_GPU:-auto}" != "0" ] && [ "$_is_wsl" -eq 1 ] && [ -e /dev/dxg ]; then
   DEVICE_OPTS+=(--device /dev/dxg)
   if [ -d /usr/lib/wsl ]; then
     WSL_GPU_OPTS=(-v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib)

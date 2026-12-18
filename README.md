@@ -195,8 +195,9 @@ INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less
   GPU stack from `01-host-installer` does not apply (and shouldn't be installed) — hence
   `INSTALL_SKIP_HOST=1`.
 - **GPU passthrough is automatic.** OVMS detects WSL and maps `/dev/dxg` + the Windows driver
-  runtime (`/usr/lib/wsl`) into the container instead of the bare-metal `/dev/dri` render node
-  (which under WSL is only the D3D12 graphics node). No flags needed; `OVMS_WSL_GPU=0` opts out.
+  runtime (`/usr/lib/wsl`) into the container. `/dev/dri` is optional on WSL (often missing on
+  fresh installs) — compute goes through `/dev/dxg`, not the bare-metal DRM node. No flags
+  needed; `OVMS_WSL_GPU=0` opts out.
 - **OVMS + Phi-4-mini INT8 by default (on purpose).** WSL targets everyday ~16 GB laptops, so
   setup picks `phi4-mini-int8` instead of the bare-metal Qwen VLM — see
   [Hardware requirements](#hardware-requirements) for why. Phi still runs Hermes agent work

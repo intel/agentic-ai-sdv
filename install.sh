@@ -1188,6 +1188,9 @@ cmd_doctor() {
     fi
     if compgen -G "/dev/dri/render*" >/dev/null 2>&1; then
         log_info "  [ok] /dev/dri render node(s) present"
+    elif grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && [[ -e /dev/dxg ]]; then
+        # Fresh WSL often has /dev/dxg without /dev/dri — OVMS uses dxg, so this is OK.
+        log_info "  [ok] no /dev/dri render nodes, but WSL /dev/dxg present (OVMS GPU path)"
     else
         log_warn "  [missing] no /dev/dri render nodes (GPU inference will not work)"
     fi
