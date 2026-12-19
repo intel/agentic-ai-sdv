@@ -84,7 +84,7 @@ const TOOLS = [
   },
   {
     name: 'get_table_snapshot',
-    description: "Get the camera snapshot image and a vision-derived analysis for a café table. Use this whenever the user asks to see, show, view, or look at a table's photo, image, snapshot, or camera. The image is run through the vision model to classify the table (clean/occupied/dirty) with a short description. Returns ready-to-display text containing a markdown image link and the analysis line.",
+    description: "Camera snapshot + vision analysis of a café table. Use when the user wants to see/show/view/look at a table's photo, image, snapshot, or camera. Returns a markdown image link plus a clean/occupied/dirty classification.",
     inputSchema: {
       type: 'object',
       properties: {

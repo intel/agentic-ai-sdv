@@ -127,21 +127,21 @@ const TOOLS = [
   },
   {
     name: 'get_sales_summary',
-    description: 'Revenue summary with top products and category breakdown. Use this tool with days=0 for anything about today ("sales today", "total sales of the day", "how much have we made") — today\'s date is already known server-side, so never ask the user for a date.',
+    description: 'Revenue summary with top products and category breakdown. For anything about today, use days=0 — today\'s date is known server-side, so never ask the user for a date.',
     inputSchema: {
       type: 'object',
       properties: {
-        days: { type: 'number', description: 'Number of calendar days to look back from today (0 = today only, 1 = today and yesterday, 7 = last week). Default 30.' },
+        days: { type: 'number', description: 'Days to look back from today (0 = today only). Default 30.' },
       },
     },
   },
   {
     name: 'get_sales_summary_by_date',
-    description: 'Get revenue summary for one specific past calendar date that the user names explicitly (e.g. "May 20th", "2026-05-21"). Returns top products and category breakdown for that exact date. Do not use this for today — use get_sales_summary with days=0 instead.',
+    description: 'Revenue summary (top products + category breakdown) for one explicit past date the user names (e.g. "2026-05-21"). Not for today — use get_sales_summary with days=0 instead.',
     inputSchema: {
       type: 'object',
       properties: {
-        date: { type: 'string', description: 'The target date in YYYY-MM-DD format (e.g. 2026-05-21). Required.' },
+        date: { type: 'string', description: 'Target date, YYYY-MM-DD (e.g. 2026-05-21).' },
       },
       required: ['date'],
     },
