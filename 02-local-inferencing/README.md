@@ -963,6 +963,7 @@ Key knobs:
 | `OVMS_MAX_NUM_BATCHED_TOKENS` | *(unset)* | Cap batched tokens (memory/throughput tuning) |
 | `OVMS_MAX_NUM_SEQS` | *(unset)* | Max concurrent sequences |
 | `OVMS_CACHE_SIZE` | *(unset)* | KV cache size in GB (0 = dynamic) |
+| `OVMS_GPU_LARGE_ALLOCATIONS` | `auto` | **WSL-only.** `auto` injects `--plugin_config {"GPU_ENABLE_LARGE_ALLOCATIONS":true}` when running under WSL with a GPU target, lifting the WSL Intel-GPU driver's **1 GB single-allocation cap** (without it OVMS aborts the first request with `exceed_allocatable_mem_size`). `1`/`0` force on/off. No effect / not injected on bare metal. |
 | `OVMS_IMAGE` | `openvino/model_server:2026.5.0-gpu` | Container image (OpenVINO 2026.5.0; offline: drop `openvino-model-server.tar` here) |
 | `OVMS_EXTRA_ARGS` | *(empty)* | Extra args appended to the OVMS serve command |
 
@@ -1068,8 +1069,10 @@ docker exec <container> /app/llama-server --list-devices
 
 **Prerequisites:** `/dev/dri/renderD*`, Mesa ANV (container image includes `mesa-vulkan-drivers`; host drivers should match a working Arc Vulkan setup). Optional: `vulkan-tools` on the host for `./check_vulkan_gpu.sh`.
 
-**Hermes:** `./install.sh agent setup --llamacpp` (WSL default) wires Hermes to
-`http://127.0.0.1:<LLAMACPP_PORT>/v1` and `LLAMACPP_MODEL_NAME`. For Hermes the
+**Hermes:** `./install.sh agent setup --llamacpp` wires Hermes to
+`http://127.0.0.1:<LLAMACPP_PORT>/v1` and `LLAMACPP_MODEL_NAME`. llama.cpp is an
+opt-in alternative backend; the default (incl. WSL) is OVMS + `qwen3.5-4b-int4`.
+For Hermes the
 model's `LLAMACPP_CTX` must be ≥65536 (see `qwen3-8b-q4` in `deploy-llamacpp.conf`).
 Tool-calling quality depends on the GGUF + `--jinja` — not parity with vLLM
 `VLLM_TOOL_CALL_PARSER`.

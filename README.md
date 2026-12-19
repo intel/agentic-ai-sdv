@@ -30,25 +30,26 @@ so RAM is effectively your VRAM and is the main thing that gates which model you
 There are **two supported profiles**. Same stack (OVMS + Hermes); different defaults because the
 **platform**, not preference, decides what fits:
 
-| | Bare-metal Linux (full agent) | WSL2 on a daily laptop (lighter agent) | Recommended (quality upgrade) |
+| | Bare-metal Linux (full agent) | WSL2 on a daily laptop (full agent) | Recommended (quality upgrade) |
 |---|---|---|---|
 | GPU | Core Ultra Arc **iGPU**, Xe2 or newer (Lunar Lake / Arrow Lake / Panther Lake) | Same class iGPU via **Windows** driver + WSL `/dev/dxg` | Memory-rich iGPU, or discrete Arc B-series / Arc Pro (~24 GB VRAM) |
-| System RAM | **32 GB** | **16 GB** typical consumer laptop | **48-64 GB** |
+| System RAM | **32 GB** | **32 GB** host (raise the WSL VM cap via `.wslconfig` — WSL defaults to ~50% of host RAM) | **48-64 GB** |
 | Free disk | ~15 GB | ~20 GB+ (leave headroom; WSL crash dumps can be multi-GB) | ~40 GB |
-| Default model | **`qwen3.5-4b-int4`** (~2.5 GB INT4 VLM, 262K ctx) — Hermes tools + EdgeMart vision | **`phi4-mini-int8`** (~3.9 GB, 131K ctx) — Hermes chat + agent tools (no vision) | **`qwen3.6-35b-a3b-int4`** (~20 GB MoE) |
+| Default model | **`qwen3.5-4b-int4`** (~2.5 GB INT4 VLM, 262K ctx) — Hermes tools + EdgeMart vision | **`qwen3.5-4b-int4`** — *same VLM as bare metal* (Hermes tools + EdgeMart vision) | **`qwen3.6-35b-a3b-int4`** (~20 GB MoE) |
 | How to run | `./install.sh` / `./install.sh agent setup` | `./install-wsl.sh` | `--model qwen3.6-35b-a3b-int4` on a memory-rich host |
 
-**Why bare metal gets Qwen and WSL gets Phi.** Hermes requires a **≥64K** context window. On
-bare-metal Linux with **32 GB** shared RAM, **`qwen3.5-4b-int4`** is the smallest OVMS model that
-clears that floor *and* supports the full agent path (tool calling + EdgeMart multimodal/table
-vision). On **WSL**, GPU compute is virtualized through Windows (`/dev/dxg`). The same Qwen3.5
-**VLM** under Hermes’ large prompt+tools load hits OpenVINO GPU allocatable-memory limits
-(`exceed_allocatable_mem_size`) and can segfault — WSL then writes multi-GB crash dumps and can
-fill the disk. Dense text Qwen3 IRs that fit a 16 GB laptop are only **40K** native (Hermes
-rejects them); the 30B text MoE that has 262K is ~16 GB and OOMs. So WSL defaults to **Phi-4-mini
-INT8**: text-only, ≥64K, ~4 GB, proven on everyday ~16 GB laptops. That still runs **Hermes as an
-agent** — chat, tool calling, MCP, and other text agent tasks — just not the EdgeMart
-multimodal/vision path, which stays a **bare-metal** (Qwen VLM) capability.
+**WSL runs the same Qwen VLM as bare metal.** Hermes requires a **≥64K** context window, and
+**`qwen3.5-4b-int4`** (262K ctx, ~2.5 GB INT4 VLM) is the smallest OVMS model that clears that
+floor *and* supports the full agent path (tool calling + EdgeMart multimodal/table vision). The
+one thing that used to break on **WSL** was the virtualized GPU (`/dev/dxg`): its Intel-GPU driver
+caps a **single** memory-object allocation at **1 GB**, so OVMS's ~2 GB inference buffer aborted
+the first request with `exceed_allocatable_mem_size` (sometimes dumping multi-GB crash files).
+The fix is one OpenVINO hint — **`GPU_ENABLE_LARGE_ALLOCATIONS`** — which `start-ovms.sh` now sets
+**automatically under WSL** (bare metal is byte-for-byte unchanged). With that, WSL serves the
+identical VLM stack: chat, tool calling, MCP, **and** EdgeMart vision. Two WSL-only setup notes:
+raise the WSL VM memory in `.wslconfig` (it defaults to ~50% of host RAM, which can be tight), and
+keep an eye on `.wslconfig` for crash-dump growth. **`phi4-mini-int8`** remains available as a
+lighter text-only fallback (`--model phi4-mini-int8`) for very low-RAM laptops.
 
 OS/driver baseline: Ubuntu 24.04 LTS (26.04 recommended) on bare metal with `/dev/dri` + Podman
 (from `host setup`); on WSL use a current Windows Intel Graphics driver + WSL2 (see
@@ -105,9 +106,9 @@ EdgeMart demo on top of it.
 
 **What you get:**
 
-- An **OVMS** model + Hermes. Bare metal defaults to `qwen3.5-4b-int4` on port **8102** (full
-  agent / EdgeMart vision on a 32 GB iGPU). WSL defaults to `phi4-mini-int8` on port **8104**
-  (everyday-laptop Hermes agent — chat + tools, no vision) — see
+- An **OVMS** model + Hermes. Both bare metal and WSL default to `qwen3.5-4b-int4` on port
+  **8102** (full agent / EdgeMart vision). On WSL, `start-ovms.sh` auto-sets the
+  `GPU_ENABLE_LARGE_ALLOCATIONS` hint so the same VLM runs on a laptop iGPU — see
   [Hardware requirements](#hardware-requirements).
 - Hermes already configured to use it — check with:
 
@@ -201,19 +202,20 @@ INSTALL_SKIP_HOST=1 ./install.sh                                     # host-less
 - **Podman compose / nft on WSL.** EdgeMart postgres/mqtt use **host networking** (no
   compose bridge). As a belt-and-suspenders fallback, `install-wsl.sh` still sets
   `firewall_driver = "none"` in `~/.config/containers/containers.conf`.
-- **OVMS + Phi-4-mini INT8 by default (on purpose).** WSL targets everyday ~16 GB laptops, so
-  setup picks `phi4-mini-int8` instead of the bare-metal Qwen VLM — see
-  [Hardware requirements](#hardware-requirements) for why. Phi still runs Hermes agent work
-  (chat, tools, MCP) with `--tool_parser phi4` + tool-guided generation; disable Hermes skills
-  if you see `<SKILL_PRUNED>` noise. Tool quality is weaker than Qwen — EdgeMart multimodal/
-  vision still needs bare-metal Qwen. Override with `--model` if needed.
+- **OVMS + Qwen3.5-4B VLM by default — same as bare metal.** WSL's old blocker was the
+  virtualized GPU's **1 GB single-allocation cap** (`exceed_allocatable_mem_size`); `start-ovms.sh`
+  now auto-sets the `GPU_ENABLE_LARGE_ALLOCATIONS` hint under WSL, so the full VLM — chat, tools,
+  MCP, **and** EdgeMart vision — runs on a laptop iGPU. For very low-RAM laptops,
+  `--model phi4-mini-int8` is a lighter text-only fallback (weaker tool quality, no vision; uses
+  `--tool_parser phi4` + tool-guided generation — disable Hermes skills if you see
+  `<SKILL_PRUNED>` noise).
 
 ### 3. Verify the GPU is live
 
 ```bash
 ./install.sh doctor              # should report: WSL2 detected (/dev/dxg present)
-docker logs phi4-mini-int8       # look for: Available devices ... CPU, GPU + AVAILABLE
-curl -s http://127.0.0.1:8104/v1/config
+docker logs qwen3.5-4b-int4      # look for: Available devices ... CPU, GPU + AVAILABLE
+curl -s http://127.0.0.1:8102/v1/config
 ```
 
 If OVMS logs only `CPU`, update the Windows Intel Graphics driver and `wsl --shutdown`, then retry.
@@ -221,8 +223,10 @@ If OVMS logs only `CPU`, update the Windows Intel Graphics driver and `wsl --shu
 > [!NOTE]
 > GPU acceleration on WSL is via **OVMS** (default) or optional `--llamacpp`; `--vllm` / `--sglang`
 > XPU paths are not WSL-adapted.
-> Optional: to stop WSL writing multi-GB process dumps on a crash, add `crashDumpCount=0` under
-> `[wsl2]` in `%UserProfile%\.wslconfig`, then `wsl --shutdown`.
+> Optional: if a model ever crashes and WSL writes multi-GB process dumps, disable Linux core
+> dumps **inside WSL** — `ulimit -c 0`, or `echo '/dev/null' | sudo tee /proc/sys/kernel/core_pattern`.
+> (`crashDumpCount` is **not** a valid `.wslconfig` key on current WSL builds — it logs an
+> "Unknown key" warning.)
 
 ## Pick a backend
 
@@ -232,7 +236,7 @@ small default 4B up to big models (like the 35B MoE) that OOM under vLLM. Switch
 flag on any `agent`/`inference`/`demo` command:
 
 ```bash
-./install.sh agent setup                # OVMS (default): Phi-4-mini on WSL / Qwen3.5-4B on bare metal
+./install.sh agent setup                # OVMS (default): Qwen3.5-4B on WSL and bare metal
 ./install.sh agent setup --llamacpp     # optional llama.cpp GGUF (needs RAM for 64K KV)
 ./install.sh agent setup --vllm         # vLLM, port 8000, API /v1
 ./install.sh agent setup --sglang       # SGLang on Intel XPU, port 8301

@@ -68,6 +68,18 @@ OVMS_MAX_NUM_BATCHED_TOKENS="${OVMS_MAX_NUM_BATCHED_TOKENS:-}"
 OVMS_MAX_NUM_SEQS="${OVMS_MAX_NUM_SEQS:-}"
 OVMS_CACHE_SIZE="${OVMS_CACHE_SIZE:-}"
 
+# WSL-only GPU fix. Under WSL the Intel GPU driver caps a SINGLE memory-object
+# allocation at 1 GB; OVMS LLM/VLM inference needs larger buffers (e.g. 2 GB) and
+# aborts with "exceed_allocatable_mem_size" at the first request. The OpenVINO
+# hint GPU_ENABLE_LARGE_ALLOCATIONS lifts that cap. Bare metal's cap is high, so
+# this is injected ONLY on WSL and never changes the bare-metal command.
+#   auto (default) -> inject {"GPU_ENABLE_LARGE_ALLOCATIONS":true} when WSL + GPU
+#   1/true/yes/on  -> always inject
+#   0/off/no       -> never inject
+# If you pass your own --plugin_config via OVMS_EXTRA_ARGS, set this to 0 and add
+# the hint yourself (we won't inject a second --plugin_config).
+OVMS_GPU_LARGE_ALLOCATIONS="${OVMS_GPU_LARGE_ALLOCATIONS:-auto}"
+
 # Model repository cache (OVMS analog of HF_MODEL_CACHE_ROOT). `ovms --pull`
 # downloads to <repo>/<source_model> (keeping the HF org prefix, e.g.
 # OpenVINO/Qwen2.5-7B-Instruct-int4-ov) and writes the generated MediaPipe
@@ -246,6 +258,26 @@ esac
 [ -n "$OVMS_MAX_NUM_BATCHED_TOKENS" ] && GEN_ARGS+=(--max_num_batched_tokens "$OVMS_MAX_NUM_BATCHED_TOKENS")
 [ -n "$OVMS_MAX_NUM_SEQS" ]         && GEN_ARGS+=(--max_num_seqs "$OVMS_MAX_NUM_SEQS")
 [ -n "$OVMS_CACHE_SIZE" ]           && GEN_ARGS+=(--cache_size "$OVMS_CACHE_SIZE")
+
+# WSL-only: lift the 1 GB single-allocation cap (see OVMS_GPU_LARGE_ALLOCATIONS).
+# Gated so the bare-metal serve command is byte-for-byte unchanged.
+_inject_large_alloc=0
+case "${OVMS_GPU_LARGE_ALLOCATIONS,,}" in
+  1|true|yes|on) _inject_large_alloc=1 ;;
+  auto)
+    if [ "$OVMS_TARGET_DEVICE" != "CPU" ] \
+       && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+      _inject_large_alloc=1
+    fi ;;
+esac
+if [ "$_inject_large_alloc" = 1 ]; then
+  if printf '%s' "${OVMS_EXTRA_ARGS:-}" | grep -q -- '--plugin_config'; then
+    echo "    WSL: OVMS_EXTRA_ARGS already sets --plugin_config; NOT injecting GPU_ENABLE_LARGE_ALLOCATIONS (add it there yourself)"
+  else
+    GEN_ARGS+=(--plugin_config '{"GPU_ENABLE_LARGE_ALLOCATIONS":true}')
+    echo "    WSL: injecting --plugin_config {\"GPU_ENABLE_LARGE_ALLOCATIONS\":true} (lifts the WSL iGPU 1 GB single-alloc cap)"
+  fi
+fi
 
 # Restart policy: bare metal keeps unless-stopped. Under WSL, a segfaulting
 # model (e.g. multimodal VLM under Hermes load) previously crash-looped and

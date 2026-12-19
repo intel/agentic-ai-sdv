@@ -28,7 +28,7 @@
 #   ./install-wsl.sh [install.sh args...]
 # e.g.
 #   ./install-wsl.sh                 # host-less install + GPU + Hermes (+ EdgeMart)
-#   ./install-wsl.sh --model phi4-mini-int8
+#   ./install-wsl.sh --model phi4-mini-int8   # lighter text-only fallback (very low-RAM laptops)
 #
 set -euo pipefail
 

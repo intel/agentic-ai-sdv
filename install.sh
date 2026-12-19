@@ -112,10 +112,13 @@ trap restore_repo_ownership EXIT
 #   SGLang: 02-local-inferencing/deploy-sglang.conf
 DEFAULT_MODEL="qwen3.6-35b-a3b"
 DEFAULT_MODEL_OVMS="qwen3.5-4b-int4"
-# WSL OVMS default: Phi-4-mini INT8 (~3.9 GB, 131K) — loads on WSL GPU and clears
-# Hermes' 64K floor without thrashing a ~15 GB laptop. Bare metal keeps the
-# multimodal VLM default (qwen3.5-4b-int4).
-DEFAULT_MODEL_OVMS_WSL="phi4-mini-int8"
+# WSL OVMS default: the SAME Qwen3.5-4B VLM as bare metal. The only WSL blocker
+# was the Intel GPU driver's 1 GB single-allocation cap (OVMS aborted with
+# "exceed_allocatable_mem_size" on the first request); start-ovms.sh now auto-sets
+# the OpenVINO hint GPU_ENABLE_LARGE_ALLOCATIONS on WSL, so the full VLM — and its
+# stronger tool-calling — runs on an iGPU laptop. Phi-4-mini stays available as a
+# lighter fallback (set DEFAULT_MODEL_OVMS_WSL=phi4-mini-int8 or --model phi4-mini-int8).
+DEFAULT_MODEL_OVMS_WSL="qwen3.5-4b-int4"
 DEFAULT_MODEL_SGLANG="sglang-qwen3.5-4b"
 # Optional llama.cpp profile (not the WSL default — 64K KV OOMs small hosts).
 DEFAULT_MODEL_LLAMACPP="qwen3-8b-q4"
@@ -374,8 +377,7 @@ Actions:
                   Options:
                     --model NAME       Model from the backend's config file
                                        (default: qwen3.5-4b-int4 for OVMS,
-                                        phi4-mini-int8 under WSL;
-                                        qwen3.6-35b-a3b for vLLM,
+                                        incl. WSL; qwen3.6-35b-a3b for vLLM,
                                         sglang-qwen3.5-4b for SGLang)
                     --backend vllm|ovms|sglang|llamacpp  Force inference backend
                     --ovms / --vllm / --sglang / --llamacpp  Backend shortcuts
