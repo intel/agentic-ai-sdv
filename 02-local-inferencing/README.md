@@ -863,11 +863,11 @@ and loads **pre-converted OpenVINO IR** (INT4/INT8) pulled straight from the
 Hugging Face [OpenVINO/ collection](https://huggingface.co/collections/OpenVINO/llm)
 — there is no local conversion and no online-quant memory spike.
 
-> **Drive it from the top-level orchestrator.** `install.sh` is backend-aware:
-> `./install.sh agent setup --ovms` (or `--backend ovms`) runs the whole
-> deploy → readiness → Hermes-wiring flow against OVMS instead of vLLM, and
-> `./install.sh inference --ovms <pull|up|down|status|logs>` targets this stack.
-> vLLM is the default on discrete GPUs; OVMS is auto-selected on iGPU-only hosts.
+> **Drive it from the top-level orchestrator.** `install.sh` defaults to OVMS:
+> `./install.sh agent setup` runs the whole deploy → readiness → Hermes-wiring
+> flow against this stack, and `./install.sh inference <pull|up|down|status|logs>`
+> targets it too. Pass `--vllm` (or `--backend vllm`) to use vLLM instead.
+> `--ovms` still selects this stack explicitly.
 
 This is a **separate, parallel stack** that mirrors the vLLM scripts one-for-one,
 so the command surface is identical:
@@ -926,7 +926,7 @@ docker run -d --name ovms --restart unless-stopped \
   --group-add "$(stat -c '%g' /dev/dri/render* | head -n 1)" \
   -p 127.0.0.1:8100:8000 \
   -v "$HOME/models/ovms:/models:rw" \
-  openvino/model_server:2026.4.1-gpu \
+  openvino/model_server:2026.5.0-gpu \
   --source_model OpenVINO/Qwen3.6-35B-A3B-int4-ov \
   --model_repository_path /models \
   --task text_generation \
@@ -957,12 +957,14 @@ Key knobs:
 | `OVMS_TARGET_DEVICE` | `GPU` | OpenVINO device: `GPU`, `CPU`, or `NPU` |
 | `OVMS_MODEL_REPO_ROOT` | `$HOME/models/ovms` | Persistent IR cache / model repository root |
 | `OVMS_TASK` | `text_generation` | OVMS generative task |
-| `OVMS_TOOL_PARSER` | *(unset)* | Enable OpenAI tool-calling parsing, e.g. `qwen3coder` |
+| `OVMS_TOOL_PARSER` | *(unset)* | Enable OpenAI tool-calling parsing, e.g. `qwen3coder`, `phi4` |
+| `OVMS_ENABLE_TOOL_GUIDED_GENERATION` | *(unset)* | `true` → `--enable_tool_guided_generation true` (requires a tool parser; helps Phi emit real `tool_calls`) |
 | `OVMS_REASONING_PARSER` | *(unset)* | Enable reasoning parsing, e.g. `qwen3` |
 | `OVMS_MAX_NUM_BATCHED_TOKENS` | *(unset)* | Cap batched tokens (memory/throughput tuning) |
 | `OVMS_MAX_NUM_SEQS` | *(unset)* | Max concurrent sequences |
 | `OVMS_CACHE_SIZE` | *(unset)* | KV cache size in GB (0 = dynamic) |
-| `OVMS_IMAGE` | `openvino/model_server:2026.4.1-gpu` | Container image (OpenVINO 2026.4.1; offline: drop `openvino-model-server.tar` here) |
+| `OVMS_GPU_LARGE_ALLOCATIONS` | `auto` | **WSL-only.** `auto` injects `--plugin_config {"GPU_ENABLE_LARGE_ALLOCATIONS":true}` when running under WSL with a GPU target, lifting the WSL Intel-GPU driver's **1 GB single-allocation cap** (without it OVMS aborts the first request with `exceed_allocatable_mem_size`). `1`/`0` force on/off. No effect / not injected on bare metal. |
+| `OVMS_IMAGE` | `openvino/model_server:2026.5.0-gpu` | Container image (OpenVINO 2026.5.0; offline: drop `openvino-model-server.tar` here) |
 | `OVMS_EXTRA_ARGS` | *(empty)* | Extra args appended to the OVMS serve command |
 
 The container runs as your host `uid:gid` with the `render` group added and
@@ -1042,7 +1044,7 @@ model qwen25-7b-q4 HF_MODEL_ID=bartowski/Qwen2.5-7B-Instruct-GGUF \
 | `LLAMACPP_MODEL_CACHE_ROOT` | `$HOME/models/llamacpp` | Persistent GGUF cache |
 | `LLAMACPP_BACKEND` | `vulkan` | Acceleration backend: `vulkan` or `openvino` (selects the matching b11960 server image) |
 | `LLAMACPP_IMAGE` | `server-vulkan-b11960` / `server-openvino-b11960` | Server image (default follows `LLAMACPP_BACKEND`; both under `ghcr.io/ggml-org/llama.cpp`) |
-| `LLAMACPP_HF_IMAGE` | `intel/llm-scaler-vllm:0.26.0-b2` | HF download helper when host has no `hf` CLI |
+| `LLAMACPP_HF_IMAGE` | *(unset)* | Optional image with an `hf` CLI — only used if host has no `hf`/`curl`/`wget`. Do **not** point this at llm-scaler |
 | `LLAMACPP_EXTRA_ARGS` | *(empty)* | Extra args appended to `llama-server` |
 | `LLAMACPP_SKIP_VULKAN_CHECK` | `0` | Set `1` to skip `./check_vulkan_gpu.sh` |
 | `VK_ICD_FILENAMES` | *(unset)* | Pin Vulkan ICD if multiple GPUs confuse selection |
@@ -1067,7 +1069,13 @@ docker exec <container> /app/llama-server --list-devices
 
 **Prerequisites:** `/dev/dri/renderD*`, Mesa ANV (container image includes `mesa-vulkan-drivers`; host drivers should match a working Arc Vulkan setup). Optional: `vulkan-tools` on the host for `./check_vulkan_gpu.sh`.
 
-**Hermes:** wire manually: `hermes config set model.base_url http://127.0.0.1:8200/v1` and set `model.default` to `LLAMACPP_MODEL_NAME`. Tool-calling quality depends on the GGUF and llama.cpp templates — not parity with vLLM `VLLM_TOOL_CALL_PARSER`.
+**Hermes:** `./install.sh agent setup --llamacpp` wires Hermes to
+`http://127.0.0.1:<LLAMACPP_PORT>/v1` and `LLAMACPP_MODEL_NAME`. llama.cpp is an
+opt-in alternative backend; the default (incl. WSL) is OVMS + `qwen3.5-4b-int4`.
+For Hermes the
+model's `LLAMACPP_CTX` must be ≥65536 (see `qwen3-8b-q4` in `deploy-llamacpp.conf`).
+Tool-calling quality depends on the GGUF + `--jinja` — not parity with vLLM
+`VLLM_TOOL_CALL_PARSER`.
 
 ### Troubleshooting (llama.cpp)
 
@@ -1076,7 +1084,7 @@ docker exec <container> /app/llama-server --list-devices
 | Container exits immediately | `docker logs <name>` — Vulkan init / wrong GGUF path / OOM |
 | `loading(000)` forever | Model still loading; watch logs; first Vulkan load can take minutes |
 | Permission denied on `/dev/dri` | Rootless Podman: user in `render`/`video`; compare with working OVMS GPU launch |
-| Download fails, no `hf` on host | Install `huggingface_hub` CLI or ensure `LLAMACPP_HF_IMAGE` is pullable |
+| Download fails / pulls llm-scaler | Host needs `curl`/`wget` or `hf`; GGUF download no longer defaults to llm-scaler. Set `LLAMACPP_HF_IMAGE` only if you intentionally want a helper container |
 | Image not found offline | `docker load -i llama-cpp-vulkan.tar` (create it on a connected host with `docker pull ... && docker save ... -o llama-cpp-vulkan.tar`) |
 
 ---

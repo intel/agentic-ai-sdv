@@ -15,7 +15,7 @@
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-IMAGE="${OVMS_IMAGE:-docker.io/openvino/model_server:2026.4.1-gpu}"
+IMAGE="${OVMS_IMAGE:-docker.io/openvino/model_server:2026.5.0-gpu}"
 CONTAINER_NAME="${OVMS_CONTAINER_NAME:-ovms}"
 HOST_PORT="${OVMS_PORT:-8000}"
 
@@ -60,9 +60,25 @@ OVMS_TASK="${OVMS_TASK:-text_generation}"
 # for models that support them (e.g. Qwen3: qwen3coder / qwen3).
 OVMS_TOOL_PARSER="${OVMS_TOOL_PARSER:-}"
 OVMS_REASONING_PARSER="${OVMS_REASONING_PARSER:-}"
+# When true/1/yes, pass --enable_tool_guided_generation true (requires a tool
+# parser). Helps smaller models (e.g. Phi-4-mini) emit parseable tool calls
+# instead of free-text "I'll call …" replies Hermes cannot execute.
+OVMS_ENABLE_TOOL_GUIDED_GENERATION="${OVMS_ENABLE_TOOL_GUIDED_GENERATION:-}"
 OVMS_MAX_NUM_BATCHED_TOKENS="${OVMS_MAX_NUM_BATCHED_TOKENS:-}"
 OVMS_MAX_NUM_SEQS="${OVMS_MAX_NUM_SEQS:-}"
 OVMS_CACHE_SIZE="${OVMS_CACHE_SIZE:-}"
+
+# WSL-only GPU fix. Under WSL the Intel GPU driver caps a SINGLE memory-object
+# allocation at 1 GB; OVMS LLM/VLM inference needs larger buffers (e.g. 2 GB) and
+# aborts with "exceed_allocatable_mem_size" at the first request. The OpenVINO
+# hint GPU_ENABLE_LARGE_ALLOCATIONS lifts that cap. Bare metal's cap is high, so
+# this is injected ONLY on WSL and never changes the bare-metal command.
+#   auto (default) -> inject {"GPU_ENABLE_LARGE_ALLOCATIONS":true} when WSL + GPU
+#   1/true/yes/on  -> always inject
+#   0/off/no       -> never inject
+# If you pass your own --plugin_config via OVMS_EXTRA_ARGS, set this to 0 and add
+# the hint yourself (we won't inject a second --plugin_config).
+OVMS_GPU_LARGE_ALLOCATIONS="${OVMS_GPU_LARGE_ALLOCATIONS:-auto}"
 
 # Model repository cache (OVMS analog of HF_MODEL_CACHE_ROOT). `ovms --pull`
 # downloads to <repo>/<source_model> (keeping the HF org prefix, e.g.
@@ -195,32 +211,96 @@ if ! wait_for_port_free; then
   fi
 fi
 
-# GPU passthrough: expose /dev/dri (device group is handled by OVMS_GROUP_OPTS,
-# set runtime-aware above). CPU target needs no device.
+# GPU passthrough. Bare metal: /dev/dri. WSL2: compute is /dev/dxg + /usr/lib/wsl
+# (libdxcore); /dev/dri is optional and often absent on fresh WSL — do NOT require
+# it or `docker run --device /dev/dri` fails with "stat /dev/dri: no such file".
+# Disable WSL GPU mapping with OVMS_WSL_GPU=0 if it misbehaves.
 DEVICE_OPTS=()
+WSL_GPU_OPTS=()
 if [ "$OVMS_TARGET_DEVICE" != "CPU" ]; then
-  DEVICE_OPTS=(--device /dev/dri)
+  _is_wsl=0
+  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && _is_wsl=1
+  if [ -e /dev/dri ]; then
+    DEVICE_OPTS+=(--device /dev/dri)
+  elif [ "$_is_wsl" -eq 0 ]; then
+    echo "ERROR: /dev/dri is missing; OVMS GPU target needs an Intel DRM device" >&2
+    exit 1
+  fi
+  if [ "${OVMS_WSL_GPU:-auto}" != "0" ] && [ "$_is_wsl" -eq 1 ] && [ -e /dev/dxg ]; then
+    DEVICE_OPTS+=(--device /dev/dxg)
+    if [ -d /usr/lib/wsl ]; then
+      WSL_GPU_OPTS=(-v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib)
+      if [ -e /dev/dri ]; then
+        echo "    WSL detected: mapping /dev/dxg + /dev/dri + /usr/lib/wsl for Intel GPU compute"
+      else
+        echo "    WSL detected: mapping /dev/dxg + /usr/lib/wsl (no /dev/dri — OK on this host)"
+      fi
+    fi
+  elif [ "$_is_wsl" -eq 1 ] && [ ! -e /dev/dxg ]; then
+    echo "ERROR: WSL GPU requested but /dev/dxg is missing; update Windows Intel Graphics driver and run: wsl --update && wsl --shutdown" >&2
+    exit 1
+  fi
 fi
 
 # Optional text_generation args, only added when the knob is set.
 GEN_ARGS=()
 [ -n "$OVMS_TOOL_PARSER" ]          && GEN_ARGS+=(--tool_parser "$OVMS_TOOL_PARSER")
 [ -n "$OVMS_REASONING_PARSER" ]     && GEN_ARGS+=(--reasoning_parser "$OVMS_REASONING_PARSER")
+case "${OVMS_ENABLE_TOOL_GUIDED_GENERATION,,}" in
+  1|true|yes|on)
+    if [ -z "$OVMS_TOOL_PARSER" ]; then
+      echo "ERROR: OVMS_ENABLE_TOOL_GUIDED_GENERATION requires OVMS_TOOL_PARSER" >&2
+      exit 1
+    fi
+    GEN_ARGS+=(--enable_tool_guided_generation true)
+    ;;
+esac
 [ -n "$OVMS_MAX_NUM_BATCHED_TOKENS" ] && GEN_ARGS+=(--max_num_batched_tokens "$OVMS_MAX_NUM_BATCHED_TOKENS")
 [ -n "$OVMS_MAX_NUM_SEQS" ]         && GEN_ARGS+=(--max_num_seqs "$OVMS_MAX_NUM_SEQS")
 [ -n "$OVMS_CACHE_SIZE" ]           && GEN_ARGS+=(--cache_size "$OVMS_CACHE_SIZE")
+
+# WSL-only: lift the 1 GB single-allocation cap (see OVMS_GPU_LARGE_ALLOCATIONS).
+# Gated so the bare-metal serve command is byte-for-byte unchanged.
+_inject_large_alloc=0
+case "${OVMS_GPU_LARGE_ALLOCATIONS,,}" in
+  1|true|yes|on) _inject_large_alloc=1 ;;
+  auto)
+    if [ "$OVMS_TARGET_DEVICE" != "CPU" ] \
+       && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+      _inject_large_alloc=1
+    fi ;;
+esac
+if [ "$_inject_large_alloc" = 1 ]; then
+  if printf '%s' "${OVMS_EXTRA_ARGS:-}" | grep -q -- '--plugin_config'; then
+    echo "    WSL: OVMS_EXTRA_ARGS already sets --plugin_config; NOT injecting GPU_ENABLE_LARGE_ALLOCATIONS (add it there yourself)"
+  else
+    GEN_ARGS+=(--plugin_config '{"GPU_ENABLE_LARGE_ALLOCATIONS":true}')
+    echo "    WSL: injecting --plugin_config {\"GPU_ENABLE_LARGE_ALLOCATIONS\":true} (lifts the WSL iGPU 1 GB single-alloc cap)"
+  fi
+fi
+
+# Restart policy: bare metal keeps unless-stopped. Under WSL, a segfaulting
+# model (e.g. multimodal VLM under Hermes load) previously crash-looped and
+# each WSL process dump was 3–4 GB — 8 restarts filled ~28 GB. Cap restarts on
+# WSL so one bad model can't balloon the disk. Detection is false on bare metal.
+OVMS_RESTART_POLICY="unless-stopped"
+if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+  OVMS_RESTART_POLICY="on-failure:2"
+  echo "    WSL detected: using --restart $OVMS_RESTART_POLICY (caps crash-loop dumps)"
+fi
 
 # Serve directly from the model repo with --source_model + --task (the proven
 # single-command form): OVMS builds the pipeline graph in memory and serves it.
 # Mount :rw because OVMS may (re)write graph.pbtxt in the model dir at startup.
 echo "==> Running docker command (expanded):"
 set -x
-docker run -d --name "$CONTAINER_NAME" --restart unless-stopped \
+docker run -d --name "$CONTAINER_NAME" --restart "$OVMS_RESTART_POLICY" \
   --pull=never \
   "${DOCKER_NETWORK_OPTS[@]}" \
   --user "$OVMS_RUN_USER" \
   "${OVMS_GROUP_OPTS[@]}" \
   "${DEVICE_OPTS[@]}" \
+  "${WSL_GPU_OPTS[@]}" \
   -p "127.0.0.1:${HOST_PORT}:8000" \
   -v "$OVMS_MODEL_REPO_ROOT:/models:rw" \
   "$IMAGE" \

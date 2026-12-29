@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Intel Corporation / SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EdgeMart POS + Agent</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>EdgeMart <span>Grocery</span></h1>
+    <div id="today-sales" class="today-sales" title="Sales so far today">today: —</div>
+  </header>
+
+  <main>
+    <div class="workspace">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="pos" role="tab" aria-selected="true">Point of Sale</button>
+        <button class="tab" data-tab="transactions" role="tab" aria-selected="false">Transactions</button>
+      </nav>
+
+      <div class="tab-panel active" id="panel-pos" role="tabpanel">
+        <section class="pos">
+          <h2>Point of Sale</h2>
+          <div id="products" class="products" aria-busy="true">Loading products…</div>
+        </section>
+
+        <aside class="cart">
+          <h2>Cart</h2>
+          <ul id="cart-items" class="cart-items"></ul>
+          <div class="cart-total">
+            <span>Total (incl. 8% tax)</span>
+            <strong id="cart-total">$0.00</strong>
+          </div>
+          <button id="checkout" class="checkout" disabled>Checkout</button>
+          <p id="checkout-msg" class="checkout-msg"></p>
+        </aside>
+      </div>
+
+      <div class="tab-panel" id="panel-transactions" role="tabpanel" hidden>
+        <section class="history">
+          <div class="history-head">
+            <h2>Transaction History</h2>
+            <button id="history-refresh" class="ghost-btn" title="Refresh">↻ Refresh</button>
+          </div>
+          <div class="history-scroll">
+            <table class="history-table">
+              <thead>
+                <tr><th>Time</th><th>Transaction</th><th>Customer</th><th>Source</th><th>Pay</th><th class="num">Items</th><th class="num">Total</th></tr>
+              </thead>
+              <tbody id="history-body"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <section class="chat">
+      <h2>Ask the agent</h2>
+      <div id="chat-log" class="chat-log">
+        <div class="msg assistant">Hi! Ask me about sales, products, or customers. Try "what were total sales today?"</div>
+      </div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" autocomplete="off" placeholder="Ask about sales, products, customers…" />
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# Keep the build context small and reproducible.
+**/node_modules
+server/data
+server/*.log
+server/.server.pid
+*.log
+.env
+.git
+lib
+deploy.sh
+register-mcp-servers.sh
+mcp-config.sh
+mcp-server.template.yaml
+scripts
+README.md

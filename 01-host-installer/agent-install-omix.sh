@@ -129,6 +129,12 @@ PACKAGES=(
 	jq
 	yq
 
+	# EdgeMart MCP registration (register-mcp-servers.sh) and local MCP server
+	# entrypoints need a host Node.js. Without these, `deploy.sh mcp` fails with
+	# "node not found" after a clean WSL/uninstall wipe.
+	nodejs
+	npm
+
 	# Keeps `hermes gateway run` alive in a background session (see
 	# 06-demo-retailer/lib/stack-common.sh gateway_up and 03-benchmarking).
 	tmux
@@ -146,6 +152,10 @@ PACKAGES=(
 	# mqtt on the compose network). A podman "Recommends", so --no-install-
 	# recommends skips it; without it podman warns "aardvark-dns binary not found".
 	aardvark-dns
+	# netavark firewall driver shells out to `nft`. Fresh WSL (esp. Ubuntu 26.04)
+	# often lacks it → compose up fails with "unable to execute nft" / nftables
+	# errors when creating the EdgeMart network for postgres.
+	nftables
 
 	# Host GPU firmware for the kernel xe/i915 driver (GuC/HuC/DMC); required for
 	# the container to reach a working /dev/dri render node.
@@ -1196,6 +1206,12 @@ main() {
 	if [[ "${AGENT_INSTALL_APT_ONLY:-0}" == "1" ]]; then
 		log "=== ${SCRIPT_NAME} apt-only sync (AGENT_INSTALL_APT_ONLY=1, rev=${SCRIPT_REV}) ==="
 		install_apt_packages
+		# podman (just installed above) rejects short image names like
+		# `nginx:alpine` / `postgres:16` used by the EdgeMart compose build unless
+		# docker.io is a configured unqualified-search registry. The full install
+		# path sets this up; do it here too so apt-only hosts (e.g. WSL via
+		# install-wsl.sh) can build/pull the demo images. Idempotent + stamped.
+		setup_podman_unqualified_search_registries
 		disable_conflicting_mosquitto_apparmor
 		allow_podman_signals_in_pasta_apparmor
 		ensure_gpu_benchmark_payload_if_needed || log "GPU offline bundle: WARN benchmark payload staging failed (Tier 0 baseline may be unavailable)"

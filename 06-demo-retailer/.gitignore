@@ -3,6 +3,10 @@ dist/
 *.log
 .angular/
 
+# Runtime server state (SQLite DB, pidfile)
+server/data/
+*.pid
+
 # Node.js dependencies
 node_modules/
 npm-debug.log*

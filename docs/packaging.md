@@ -76,7 +76,7 @@ the orchestrators legitimately source paths computed at run time.
 ├── 01-host-installer/                host + GPU + podman prep, Hermes install
 ├── 02-local-inferencing/             vLLM / OVMS deploy scripts
 ├── 03-benchmarking/                  bench harness, fixtures, requirements.txt
-├── 06-demo-retailer/                 EdgeMart compose stack, backend, frontend
+├── 06-demo-retailer/                 EdgeMart demo (single container: Express + SQLite, sales MCP)
 └── logs/                             install.sh / benchmark.sh run logs
 
 /etc/intel/agentic-ai-sdv/
@@ -139,7 +139,8 @@ The stack also writes back into its own tree at runtime:
 | Path | Written by |
 |---|---|
 | `logs/` | both orchestrators, every run |
-| `06-demo-retailer/.env` | created and `sed -i`'d in place with the Hermes API key, DB password and frontend port |
+| `06-demo-retailer/.env` | created and `sed -i`'d in place with the Hermes API key, gateway URL and server port |
+| `06-demo-retailer/server/{node_modules,data}/` | only if you run the host-side tests; the deployed demo keeps both inside the image/container |
 | `03-benchmarking/.venv/` | `benchmark.sh setup` (`python3 -m venv` + `pip install`) |
 | `03-benchmarking/results.json`, `report.md`, `agent_results.json`, `runs/` | benchmark runs |
 | `02-local-inferencing/ze_peer` + `ze_peer_{tar,extract}_*` | `check_p2p_support.sh` caches the binary beside itself and mktemps its extraction scratch there |
@@ -202,19 +203,23 @@ Recommends: podman | docker.io
 unversioned is a lintian error
 (`depends-on-essential-package-without-using-version`).
 
-**`nodejs` and `npm` are hard dependencies, not Recommends.** They are needed on
-the *host*, not just inside the demo containers:
-`06-demo-retailer/register-mcp-servers.sh` resolves `command -v node`, requires
-`npm` beside it, and runs `npm install` in `06-demo-retailer/backend` to build
-the MCP server's dependencies before registering them with the Hermes gateway.
-It hard-fails without them. Nothing else on the host supplies Node either —
-`01-host-installer`'s `PACKAGES` list installs `tmux`, `podman-compose` and
-`tesseract-ocr`, but no Node — so unlike podman there is no other mechanism that
-would provide it. The `node:20-alpine` in the backend/frontend Dockerfiles is
-the *container's* Node and is unrelated.
+**The EdgeMart demo is containerized.** `06-demo-retailer/deploy.sh` builds a
+single image (base `node:20`) and runs it with host networking; the Express web
+server is the container's main process and the sales MCP server runs in the same
+container, which Hermes reaches via `<runtime> exec` (the registered command is
+`server/mcp-stdio.sh`). So the host needs a **container runtime** (podman or
+docker, already pulled in) plus `yq`/`jq` for `hermes mcp` registration — but
+**not** host Node.js to run the demo; Node lives inside the image.
 
-That `npm install` is also why `06-demo-retailer/` must be group-writable: it
-creates `backend/node_modules/` inside the installed tree.
+`nodejs`/`npm` are retained as dependencies only so the server's unit tests
+(`cd 06-demo-retailer/server && npm install && npm test`) can run directly on the
+host. The SQLite DB is created and seeded **inside the container** on each start
+and is ephemeral (every `deploy.sh up` recreates the container from a clean DB),
+so it never accumulates stale state in the installed tree.
+
+`06-demo-retailer/` stays group-writable so `deploy.sh` can create and rewrite
+`.env` in place (and so the optional host-side tests can `npm install` into
+`server/node_modules/`).
 
 A container runtime stays a Recommends because `01-host-installer` installs and
 configures podman itself during `agentic-ai-sdv host setup`; a hard dependency

@@ -1,0 +1,8 @@
+{
+  // Markdown in this repo (esp. README.md) uses indented list-continuation lines
+  // and <details> blocks that some auto-formatters mangle. Disable format-on-save
+  // for Markdown only; all other languages keep your personal settings.
+  "[markdown]": {
+    "editor.formatOnSave": false
+  }
+}

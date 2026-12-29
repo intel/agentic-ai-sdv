@@ -17,12 +17,5 @@ agentic-ai-sdv: recursive-privilege-change "chmod -R" [postinst:*]
 agentic-ai-sdv: recursive-privilege-change "find*chmod" [postinst:*]
 
 # Python modules run via `python -m bench.*` or an explicit interpreter; they
-# are not executables and match their mode in the source tree. The nginx
-# entrypoint script is made executable by the frontend image build.
+# are not executables and match their mode in the source tree.
 agentic-ai-sdv: script-not-executable [opt/intel/agentic-ai-sdv/03-benchmarking/*]
-agentic-ai-sdv: script-not-executable [opt/intel/agentic-ai-sdv/06-demo-retailer/frontend/docker-entrypoint.d/*]
-
-# The EdgeMart demo frontend references Google Fonts from its index.html. That
-# is pre-existing application behaviour, not something packaging introduces.
-# The tag's context is the matched <link> markup, so override the bare tag.
-agentic-ai-sdv: privacy-breach-generic

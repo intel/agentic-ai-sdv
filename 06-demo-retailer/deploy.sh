@@ -3,35 +3,41 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: MIT
 
-# deploy.sh — EdgeMart docker compose stack (postgres, backend, frontend, mqtt).
+# deploy.sh — EdgeMart demo lifecycle (a single all-in-one container +
+# ephemeral SQLite).
 #
-# Same CLI shape as 02-local-inferencing/deploy.sh. Root install.sh demo up/down
-# delegates here; run from this directory for stack-only operations.
+# No compose, no Postgres, no MQTT: one image runs the Express web server as its
+# main process, and the sales MCP server runs in the same container (Hermes
+# reaches it via `<runtime> exec`). Every `up` recreates the container from a
+# clean, re-seeded DB, so repeated runs on the same host never collide with
+# stale state. Root install.sh demo up/down delegates here; the CLI shape is
+# kept stable (up/down/status/logs/mcp/gateway) because install.sh depends on it.
 #
 # Usage:
 #   ./deploy.sh                     show status + usage
-#   ./deploy.sh up [ARGS]           prep .env + register MCP + build/start stack
-#   ./deploy.sh down [ARGS]         docker compose down (e.g. -v for volumes)
-#   ./deploy.sh status              compose ps + backend health
-#   ./deploy.sh logs [SERVICE]      follow logs
+#   ./deploy.sh up [ARGS]           prep .env + build image + (re)create container + register MCP
+#   ./deploy.sh down                stop + remove the container
+#   ./deploy.sh status              container + health
+#   ./deploy.sh logs                follow container logs
 #   ./deploy.sh mcp                 register EdgeMart MCP tools + reload gateway
 #   ./deploy.sh gateway <up|stop|status>  manage the Hermes gateway
 #
 # Environment:
-#   REBUILD_DEMO=Y               Force rebuild + recreate even when stack is healthy
+#   REBUILD_DEMO=Y               Force image rebuild even when one exists
 #   INSTALL_DEMO_REBUILD=1       Alias for REBUILD_DEMO
-#   INSTALL_DEMO_PRUNE_DANGLING=0  Skip dangling image prune after build (default: prune)
+#   EDGEMART_IMAGE               Image tag (default edgemart:local)
+#   EDGEMART_CONTAINER_NAME      Container name (default edgemart)
+#   EDGEMART_CONTAINER_RUNTIME   Force docker|podman (default: auto-detect)
+#   PORT                         Server port (default 3000; also read from .env)
 #   DRY_RUN=1                    Preview actions (used by root install.sh -n)
-#
-# Examples:
-#   ./deploy.sh up
-#   REBUILD_DEMO=Y ./deploy.sh up
-#   sudo REBUILD_DEMO=Y ./deploy.sh up
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/stack-common.sh
 source "$DIR/lib/stack-common.sh"
+
+IMAGE="${EDGEMART_IMAGE:-edgemart:local}"
+CONTAINER="${EDGEMART_CONTAINER_NAME:-edgemart}"
 
 _log_dry() {
     [[ "${DRY_RUN:-0}" == "1" ]] || return 1
@@ -39,90 +45,134 @@ _log_dry() {
     return 0
 }
 
+RUNTIME=""
+_runtime() {
+    [[ -n "$RUNTIME" ]] && { echo "$RUNTIME"; return 0; }
+    RUNTIME="$(container_runtime)" || { log_error "no container runtime found — install docker or podman"; return 1; }
+    echo "$RUNTIME"
+}
+
+_server_port() {
+    local port
+    port="$(sed -n 's/^PORT=//p' "$DIR/.env" 2>/dev/null | head -n1)"
+    echo "${PORT:-${port:-3000}}"
+}
+
+_container_running() {
+    local rt; rt="$(_runtime)" || return 1
+    [[ "$("$rt" inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" == "true" ]]
+}
+
+_server_healthy() {
+    local port; port="$(_server_port)"
+    [[ "$(no_proxy=127.0.0.1,localhost curl -fsS --max-time 3 -o /dev/null -w '%{http_code}' \
+        "http://127.0.0.1:${port}/api/health" 2>/dev/null || echo 000)" == "200" ]]
+}
+
+_image_exists() {
+    local rt; rt="$(_runtime)" || return 1
+    "$rt" image inspect "$IMAGE" >/dev/null 2>&1
+}
+
+_build_image() {
+    local rt; rt="$(_runtime)"
+    local args=(build -t "$IMAGE")
+    # Forward any host proxy into the build (npm/apt need it); scoped to build.
+    [[ -n "${HTTP_PROXY:-${http_proxy:-}}" ]]   && args+=(--build-arg "HTTP_PROXY=${HTTP_PROXY:-$http_proxy}")
+    [[ -n "${HTTPS_PROXY:-${https_proxy:-}}" ]] && args+=(--build-arg "HTTPS_PROXY=${HTTPS_PROXY:-$https_proxy}")
+    [[ -n "${NO_PROXY:-${no_proxy:-}}" ]]       && args+=(--build-arg "NO_PROXY=${NO_PROXY:-$no_proxy}")
+    args+=("$DIR")
+    log_info "Building EdgeMart image ($IMAGE) with $rt ..."
+    ( cd "$DIR" && "$rt" "${args[@]}" )
+}
+
 cmd_up() {
-    # Prep .env (Hermes key sync, DB password) and register EdgeMart's MCP tools
-    # with the gateway before the stack starts. Best-effort: a host without Hermes
-    # can still bring the compose stack up.
+    if _log_dry "would prep .env, build the image, (re)create the container and register MCP tools"; then
+        return 0
+    fi
+
     ensure_demo_env
-    mcp_register_and_reload || echo "==> WARN: MCP registration/gateway reload failed — continuing with compose stack" >&2
 
-    if demo_rebuild_requested; then
-        echo "==> REBUILD_DEMO set — rebuilding EdgeMart images and recreating containers"
-    elif [[ "${DRY_RUN:-0}" != "1" ]] && demo_stack_healthy; then
-        echo "==> EdgeMart stack already healthy — reusing running containers"
-        echo "==> (Set REBUILD_DEMO=Y to rebuild from current source.)"
-        return 0
-    fi
-
-    local base
-    base="$(compose_bin)"
-    if _log_dry "would build and start EdgeMart stack"; then
-        return 0
-    fi
-
-    if docker_is_podman; then
-        echo "==> docker build -t edgemart-backend ./backend"
-        ( cd "$DIR" && docker build -t edgemart-backend ./backend )
-        echo "==> docker build -t edgemart-frontend ./frontend"
-        ( cd "$DIR" && docker build -t edgemart-frontend ./frontend )
-        [[ "$base" == podman-compose ]] && demo_remove_foreign_containers
-        echo "==> $base up -d --force-recreate $*"
-        ( cd "$DIR" && $base up -d --force-recreate "$@" )
+    if demo_rebuild_requested || ! _image_exists; then
+        _build_image || return 1
     else
-        echo "==> $base up --build -d --force-recreate $*"
-        ( cd "$DIR" && $base up --build -d --force-recreate "$@" )
+        log_info "Image $IMAGE present — reusing it (set REBUILD_DEMO=Y to rebuild)"
     fi
-    demo_prune_dangling_images
+
+    local rt; rt="$(_runtime)" || return 1
+    local port key gw
+    port="$(_server_port)"
+    key="$(sed -n 's/^HERMES_API_KEY=//p' "$DIR/.env" 2>/dev/null | head -n1)"
+    gw="$(sed -n 's/^HERMES_GATEWAY_URL=//p' "$DIR/.env" 2>/dev/null | head -n1)"
+    gw="${gw:-http://127.0.0.1:${GATEWAY_PORT}}"
+
+    # Recreate from scratch every time — the point of the container is a clean,
+    # conflict-free run on a host that has run the demo before.
+    log_info "Recreating container '$CONTAINER' (ephemeral, re-seeded DB) ..."
+    "$rt" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    # Host networking (no bridge/port-publish): matches the loopback-only posture
+    # and avoids WSL nft bridge failures; reaches the gateway on 127.0.0.1.
+    "$rt" run -d --name "$CONTAINER" --network host \
+        -e PORT="$port" -e HOST=127.0.0.1 \
+        -e HERMES_API_KEY="$key" -e HERMES_GATEWAY_URL="$gw" \
+        "$IMAGE" >/dev/null
+
+    local elapsed=0
+    while [[ "$elapsed" -lt 20 ]]; do
+        _server_healthy && { log_info "EdgeMart container healthy (http://127.0.0.1:${port})"; break; }
+        _container_running || { log_error "container exited during startup — see: $rt logs $CONTAINER"; return 1; }
+        sleep 1; elapsed=$((elapsed + 1))
+    done
+    if ! _server_healthy; then
+        log_error "EdgeMart server did not become healthy — see: $rt logs $CONTAINER"
+        return 1
+    fi
+
+    # Container is up, so the gateway can exec the MCP server into it.
+    mcp_register_and_reload || echo "==> WARN: MCP registration/gateway reload failed — the POS UI still works" >&2
 }
 
 cmd_down() {
-    local base
-    base="$(compose_bin)"
-    if _log_dry "would run: (cd $DIR && $base down $*)"; then
+    if _log_dry "would stop and remove the EdgeMart container"; then
         return 0
     fi
-    echo "==> $base down $*"
-    ( cd "$DIR" && $base down "$@" )
+    local rt; rt="$(_runtime)" || return 0
+    if "$rt" inspect "$CONTAINER" >/dev/null 2>&1; then
+        log_info "Removing container '$CONTAINER'"
+        "$rt" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    else
+        log_info "EdgeMart container not present"
+    fi
 }
 
 cmd_status() {
-    local base code
-    base="$(compose_bin)"
-    echo "==> Demo compose status:"
-    if [[ "${DRY_RUN:-0}" == "1" ]]; then
-        echo "==> [dry-run] would run: (cd $DIR && $base ps)"
-        return 0
-    fi
-    ( cd "$DIR" && $base ps ) | sed 's/^/    /'
-    echo "==> Backend health (http://localhost:3000/api/health):"
-    code="$(no_proxy=127.0.0.1,localhost curl -s -o /dev/null -w '%{http_code}' \
-        http://localhost:3000/api/health 2>/dev/null || true)"
-    if [[ "$code" == "200" ]]; then
-        echo "    backend: healthy (200)"
+    local port; port="$(_server_port)"
+    echo "==> EdgeMart container status:"
+    if _container_running; then
+        echo "    container: running ($CONTAINER)"
     else
-        echo "    backend: not healthy (HTTP ${code:-000})" >&2
+        echo "    container: not running ($CONTAINER)"
+    fi
+    if _server_healthy; then
+        echo "    health:    healthy (http://127.0.0.1:${port}/api/health)"
+    else
+        echo "    health:    not healthy (HTTP $(no_proxy=127.0.0.1,localhost curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/api/health" 2>/dev/null || echo 000))" >&2
     fi
 }
 
 cmd_logs() {
-    local base
-    base="$(compose_bin)"
-    if _log_dry "would run: (cd $DIR && $base logs -f $*)"; then
-        return 0
-    fi
-    ( cd "$DIR" && $base logs -f "$@" )
+    local rt; rt="$(_runtime)" || return 1
+    "$rt" logs -f "$CONTAINER"
 }
 
-# mcp — register EdgeMart MCP tools + (re)load the gateway, without the compose
-# stack. Used by install.sh's agent stage so agent-only setups still get the
-# EdgeMart tools; also available standalone.
+# mcp — register EdgeMart MCP tools + (re)load the gateway. Needs the container
+# running so the gateway can exec into it.
 cmd_mcp() {
     ensure_demo_env
+    _container_running || log_warn "EdgeMart container is not running — MCP tools will fail until './deploy.sh up'"
     mcp_register_and_reload
 }
 
-# gateway <up|stop|status> — thin wrappers over the shared gateway helpers so
-# install.sh can delegate (e.g. `agent down` -> `deploy.sh gateway stop`).
 cmd_gateway() {
     local action="${1:-status}"
     case "$action" in
@@ -142,21 +192,23 @@ cmd_gateway() {
 
 usage() {
     cat <<EOF
-deploy.sh — EdgeMart docker compose stack
+deploy.sh — EdgeMart demo (all-in-one container + SQLite)
 
 Usage:
   ./deploy.sh                   show status + usage
-  ./deploy.sh up [ARGS]         prep .env + register MCP + build/start stack
-  ./deploy.sh down [ARGS]       stop stack (e.g. -v to remove volumes)
-  ./deploy.sh status            compose ps + backend health
-  ./deploy.sh logs [SERVICE]    follow logs
+  ./deploy.sh up [ARGS]         prep .env + build image + (re)create container + register MCP
+  ./deploy.sh down              stop + remove the container
+  ./deploy.sh status            container + health
+  ./deploy.sh logs              follow container logs
   ./deploy.sh mcp               register EdgeMart MCP tools + reload gateway
   ./deploy.sh gateway <up|stop|status>   manage the Hermes gateway
 
 Environment:
-  REBUILD_DEMO=Y               Force rebuild even when stack is healthy
-  INSTALL_DEMO_REBUILD=1       Same as REBUILD_DEMO
-  INSTALL_DEMO_PRUNE_DANGLING=0  Keep dangling images after rebuild (default: prune)
+  REBUILD_DEMO=Y               Force image rebuild
+  EDGEMART_IMAGE               Image tag (default edgemart:local)
+  EDGEMART_CONTAINER_NAME      Container name (default edgemart)
+  EDGEMART_CONTAINER_RUNTIME   Force docker|podman (default: auto-detect)
+  PORT                         Server port (default 3000)
 
 From repo root: ./install.sh demo up  (also runs agent/MCP/gateway setup)
 EOF
@@ -168,7 +220,7 @@ case "$sub" in
     ""|help|-h|--help)
         usage
         echo
-        cmd_status
+        cmd_status || true
         ;;
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;
